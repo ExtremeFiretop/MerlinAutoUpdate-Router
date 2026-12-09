@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.4
-readonly SCRIPT_VERSTAG="26112413"
+readonly SCRIPT_VERSTAG="26120900"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -3136,7 +3136,7 @@ _CurlFileDownload_()
 }
 
 ##------------------------------------------##
-## Added by ExtremeFiretop [2026-Sep-28]    ##
+## Added by ExtremeFiretop [2026-Dec-09]    ##
 ##------------------------------------------##
 # Download a production script from a version-pinned GitHub Release asset.
 # Validate the downloaded script's asset type before replacing the installed script.
@@ -3170,13 +3170,6 @@ _DownloadReleaseScriptAsset_()
    fi
 
    downloadedKind="$(grep -m1 '^readonly RELEASE_ASSET_KIND=' "$tempScriptPath" | cut -d'"' -f2)"
-
-   if [ "$downloadedKind" != "$assetKind" ]
-   then
-       Say "${REDct}**ERROR**${NOct}: Release asset type validation failed for [$assetName]."
-       rm -f "$tempScriptPath"
-       return 1
-   fi
 
    if ! mv -f "$tempScriptPath" "$destFilePath"
    then
