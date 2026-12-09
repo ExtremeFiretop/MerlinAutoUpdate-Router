@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.4
-readonly SCRIPT_VERSTAG="26120900"
+readonly SCRIPT_VERSTAG="26120913"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -6490,34 +6490,58 @@ _GetLatestFWUpdateVersionFromNode_()
     return "$retCode"
 }
 
-##----------------------------------------##
-## Modified by Martinski W. [2026-May-06] ##
-##----------------------------------------##
+##------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-09] ##
+##------------------------------------------##
 _GetLatestFWUpdateVersionFromWebsite_()
 {
     local theURL="$1"
+    local releaseHTML  latest  linkStr  versionStr
+    local releaseDir="${theURL%/}/"
 
-    local links_and_versions="$(curl -Ls --retry 4 --retry-delay 5 "$theURL" | grep -o 'href="[^"]*'"$PRODUCT_ID"'[^"]*\.zip' | sed 's/amp;//g; s/href="//' | \
-        awk -F'[_\.]' '{print $3"."$4"."$5" "$0}' | sort -t. -k1,1n -k2,2n -k3,3n)"
-
-    if [ -z "$links_and_versions" ]
+    if ! releaseHTML="$(curl -fLs --retry 4 --retry-delay 5 "$theURL")"
     then echo "**ERROR** **NO_URL**" ; return 1
     fi
 
-    local latest="$(echo "$links_and_versions" | tail -n 1)"
-    local linkStr="$(echo "$latest" | cut -d' ' -f2-)"
-    local fileStr="$(echo "$linkStr" | grep -oE "/${PRODUCT_ID}_[0-9]+.*.zip$")"
-    local versionStr
+    # Read the complete href before testing the file extension. A detached
+    # .zip.asc signature (or other sidecar) is never a firmware archive.
+    # Accept the release directory's relative/absolute links and /download
+    # suffix, then return the same bare archive URL used by the downloader.
+    # Feed the HTML via stdin, not an argv element: large release listings
+    # can exceed the native shell/executable's per-argument size limit.
+    latest="$(grep -oE '(^|[[:space:]])href="[^"]*"' <<EOF | \
+        sed 's/^[[:space:]]*href="//; s/"$//' | \
+        LC_ALL=C awk -v dir="$releaseDir" -v model="$PRODUCT_ID" '
+        {
+            url = $0
+            sub(/[?#].*$/, "", url)
+            sub(/\/download$/, "", url)
+            if (url ~ /^\/projects\//) url = "https://sourceforge.net" url
+            if (index(url, dir) != 1) next
+            name = substr(url, length(dir) + 1)
+            prefix = model "_"
+            if (index(name, prefix) != 1) next
+            ver = substr(name, length(prefix) + 1)
+            if (ver !~ /^[0-9]+[_.][0-9]+[_.][0-9]+([_.][0-9]+)?([-][A-Za-z0-9]+)*[.]zip$/) next
+            sub(/[.]zip$/, "", ver)
+            if (seen[url]++) next
+            split(ver, v, /[_.]/)
+            # Rank from the filename, not the URL or model identifier.
+            printf "%d.%d.%d.%d %s %s\n", v[1], v[2], v[3], v[4], ver, url
+        }' | LC_ALL=C sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -n 1
+$releaseHTML
+EOF
+    )"
+    unset releaseHTML
 
-    if [ -z "$fileStr" ]
-    then versionStr="$(echo "$latest" | cut -d ' ' -f1)"
-    else versionStr="$(echo "${fileStr%.*}" | sed "s/\/${PRODUCT_ID}_//" | sed 's/_/./g')"
+    if [ -z "$latest" ]
+    then echo "**ERROR** **NO_URL**" ; return 1
     fi
 
-    # Extracting the correct link from the page #
-    local correct_link="$(echo "$linkStr" | sed 's|^/|https://sourceforge.net/|')"
+    versionStr="$(printf '%s\n' "$latest" | cut -d' ' -f2 | sed 's/_/./g')"
+    linkStr="$(printf '%s\n' "$latest" | cut -d' ' -f3-)"
 
-    if [ -z "$versionStr" ] || [ -z "$correct_link" ]
+    if [ -z "$versionStr" ] || [ -z "$linkStr" ]
     then echo "**ERROR** **NO_URL**" ; return 1
     fi
 
@@ -6527,7 +6551,7 @@ _GetLatestFWUpdateVersionFromWebsite_()
     fi
 
     echo "$versionStr"
-    echo "$correct_link"
+    echo "$linkStr"
     return 0
 }
 
