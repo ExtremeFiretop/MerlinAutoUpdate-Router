@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Nov-23
+# Last Modified: 2026-Dec-09
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.4
-readonly SCRIPT_VERSTAG="26120913"
+readonly SCRIPT_VERSTAG="26120919"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -74,7 +74,6 @@ scriptUpdateNotify=0
 # For router model check #
 routerModelCheckFailed=false
 offlineUpdateTrigger=false
-# Internal fresh offline session authorization; never a user setting.
 pgpManualConfirmed=false
 
 # To support automatic script updates from AMTM #
@@ -738,7 +737,8 @@ _HandleTerminationSignal_()
            # temporary NVRAM state/guard and let the reboot restore runtime
            # services and addon cron state cleanly.
            _ClearFWUpdateGuard_
-           if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]; then _PGP_Cleanup_; fi
+           if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]
+           then _PGP_Cleanup_ ; fi
            _ReleaseLock_
            _ReleaseMutexFLock_ checkLockOK
            sync
@@ -770,7 +770,8 @@ _DoExit_()
    local exitCode=0
    [ $# -gt 0 ] && [ -n "$1" ] && exitCode="$1"
    _RestoreLowMemoryState_
-   if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]; then _PGP_Cleanup_; fi
+   if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]
+   then _PGP_Cleanup_ ; fi
    _ReleaseLock_
    _ReleaseMutexFLock_ checkLockOK
    _IgnoreKeypresses_ OFF
@@ -5174,7 +5175,8 @@ check_memory_and_prompt_reboot()
                         # firmware commits pending NVRAM changes on shutdown. #
                         _RestoreAsusTrendMicroNVRAMState_
                         Say "Rebooting router..."
-                        if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]; then _PGP_Cleanup_; fi
+                        if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]
+                        then _PGP_Cleanup_ ; fi
                         _ReleaseLock_
                         /sbin/service reboot
                         exit 1  # Although the reboot command should end the script, it's good practice to exit after.
@@ -6766,220 +6768,346 @@ _DownloadForGnuton_()
     fi
 }
 
-##----------------------------------------##
-## Modified by Martinski W. [2024-Nov-18] ##
-##----------------------------------------##
-# PGP-12 candidate: online RMerlin only. Embedded components are materialized
-# into private native-only staging. Never source or execute downloaded code.
-_PGP_PrivateDir_() (
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin; export PATH
+##---------------------------------------##
+## Added by ExtremeFiretop [2024-Dec-09] ##
+##---------------------------------------##
+_PGP_PrivateDir_()
+(
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    export PATH
     umask 077
-    local_parent=$(CDPATH= cd -P -- "$1" && pwd -P) || exit 1
+
+    local_parent="$(CDPATH= cd -P -- "$1" && pwd -P)" || exit 1
     [ -d "$local_parent" ] || exit 1
-    # Do not create a supposedly private child of an openly writable parent.
-    # Existing router-controlled ancestors remain part of the trusted OS.
-    mode=$(LC_ALL=C ls -ld "$local_parent" | cut -c1-10) || exit 1
-    if [ "$local_parent" != /tmp ]; then
-        case "$mode" in d????w????|d???????w?) exit 1;; esac
+    mode="$(LC_ALL=C ls -ld "$local_parent" | cut -c1-10)" || exit 1
+
+    # /tmp is the trusted sticky-directory exception. #
+    if [ "$local_parent" != /tmp ]
+    then
+        case "$mode" in
+            d????w????|d???????w?) exit 1 ;;
+        esac
     fi
-    # /tmp is the one intentional sticky shared parent for ephemeral tools.
-    # Its sticky bit prevents other users from renaming our exclusive child.
 
     i=0
-    while [ "$i" -lt 32 ]; do
+    while [ "$i" -lt 32 ]
+    do
         d="$local_parent/.merlinau-pgp12.$$.$i"
-        if mkdir -m 700 "$d" 2>/dev/null; then
-            if [ ! -L "$d" ] && [ "$(LC_ALL=C ls -ld "$d" | cut -c1-10)" = drwx------ ]; then
-                printf '%s\n' "$d"; exit 0
+        if mkdir -m 700 "$d" 2>/dev/null
+        then
+            if [ ! -L "$d" ] && [ "$(LC_ALL=C ls -ld "$d" | cut -c1-10)" = drwx------ ]
+            then
+                printf '%s\n' "$d"
+                exit 0
             fi
-            rmdir "$d"; exit 1
+            rmdir "$d"
+            exit 1
         fi
         i=$((i+1))
     done
     exit 1
 )
-_PGP_SHA256_() (
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin; export PATH
+
+_PGP_SHA256_()
+(
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    export PATH
     [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || exit 1
-    out=$(openssl dgst -sha256 "$1") || exit 1
-    digest=${out##* }
+
+    out="$(openssl dgst -sha256 "$1")" || exit 1
+    digest="${out##* }"
     [ "${#digest}" -eq 64 ] || exit 1
-    case "$digest" in *[!0-9a-f]*) exit 1;; esac
+    case "$digest" in
+        *[!0-9a-f]*) exit 1 ;;
+    esac
     printf '%s\n' "$digest"
 )
+
 _PGP_Cleanup_()
 {
-    # Only directories allocated by this invocation; no glob or reusable path.
-    if [ -n "${pgpZipStage:-}" ]; then
-        rm -rf -- "$pgpZipStage"; pgpZipStage=""
+    if [ -n "${pgpZipStage:-}" ]
+    then
+        rm -rf -- "$pgpZipStage"
+        pgpZipStage=""
     fi
-    if [ -n "${pgpBinStage:-}" ]; then
+    if [ -n "${pgpBinStage:-}" ]
+    then
         cd / || return 1
-        rm -rf -- "$pgpBinStage"; pgpBinStage=""
+        rm -rf -- "$pgpBinStage"
+        pgpBinStage=""
     fi
 }
+
 _PGP_Fail_()
 {
     Say "${REDct}**ERROR**${NOct}: Online firmware authentication failed: $1. Update cancelled."
     _SendEMailNotification_ FAILED_FW_PGP_STATUS
     return 1
 }
+
 _PGP_ReleaseIdentity_()
 {
-    # Same exact origin, directory, model and version as PGP-13 discovery.
-    # No mirror URL, query, suffix, or filename chosen by a user is accepted.
-    case "$release_link" in "$FW_SFURL_RELEASE""$PRODUCT_ID"_*.zip) ;; *) return 1;; esac
-    pgpArchiveName=${release_link##*/}
-    pgpArchiveStem=${pgpArchiveName%.zip}
-    local versionPart="${pgpArchiveStem#"${PRODUCT_ID}_"}" normalized
-    case "$versionPart" in *[!A-Za-z0-9_.-]*) return 1;; esac
+    case "$release_link" in
+        "$FW_SFURL_RELEASE""$PRODUCT_ID"_*.zip) ;;
+        *) return 1 ;;
+    esac
+    pgpArchiveName="${release_link##*/}"
+    pgpArchiveStem="${pgpArchiveName%.zip}"
+    local versionPart="${pgpArchiveStem#"${PRODUCT_ID}_"}"  normalized
+
+    case "$versionPart" in
+        *[!A-Za-z0-9_.-]*) return 1 ;;
+    esac
     printf '%s\n' "$versionPart" | LC_ALL=C grep -Eq '^[0-9]+[_.][0-9]+[_.][0-9]+([_.][0-9]+)?([-][A-Za-z0-9]+)*$' || return 1
     [ "$release_link" = "${FW_SFURL_RELEASE}${pgpArchiveName}" ] || return 1
-    normalized=$(printf '%s\n' "$versionPart" | tr '_' '.') || return 1
-    case "$normalized" in 386.*) normalized="3004.$normalized";; esac
+    normalized="$(printf '%s\n' "$versionPart" | tr '_' '.')" || return 1
+    case "$normalized" in
+        386.*) normalized="3004.$normalized" ;;
+    esac
     [ "$normalized" = "$release_version" ]
 }
-_PGP_ConfirmLegacyAbsence_() (
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin; export PATH
-    # A mirror error is not authoritative absence. Require the official model
-    # release listing to identify this exact archive and omit its sidecar.
-    # An inaccessible/ambiguous listing blocks rather than downgrades.
+
+_PGP_ConfirmLegacyAbsence_()
+(
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    export PATH
     listing="$pgpZipStage/release-list.html"
-    meta=$( (ulimit -f 16384 || exit 1; curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 --retry-delay 5 \
-        --connect-timeout 30 --max-time 60 --max-filesize 8388608 \
-        -o "$listing" -w '%{http_code} %{url_effective}' "$FW_SFURL_RELEASE") ) || exit 1
+    meta="$( (
+        ulimit -f 16384 || exit 1
+        curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 --retry-delay 5 \
+            --connect-timeout 30 --max-time 60 --max-filesize 8388608 \
+            -o "$listing" -w '%{http_code} %{url_effective}' "$FW_SFURL_RELEASE"
+    ) )" || exit 1
+
     [ "$meta" = "200 $FW_SFURL_RELEASE" ] || exit 1
     [ -s "$listing" ] || exit 1
     [ "$(wc -c < "$listing")" -le 8388608 ] || exit 1
     grep -oE '(^|[[:space:]])href="[^"]*"' "$listing" > "$pgpZipStage/release-hrefs" || exit 1
+
+    # Confirm the ZIP exists in the official listing without a sidecar. #
     LC_ALL=C awk -v zip="$release_link" '
-      { u=$0; sub(/^[[:space:]]*href="/, "", u); sub(/"$/, "", u);
-        sub(/[?#].*$/, "", u); sub(/\/download$/, "", u);
-        if(u ~ /^\/projects\//) u="https://sourceforge.net" u;
-        if(u==zip) found=1; if(u==zip ".asc") side=1 }
-      END {exit !(found && !side)}' "$pgpZipStage/release-hrefs"
+        {
+            u = $0
+            sub(/^[[:space:]]*href="/, "", u)
+            sub(/"$/, "", u)
+            sub(/[?#].*$/, "", u)
+            sub(/\/download$/, "", u)
+            if (u ~ /^\/projects\//) u = "https://sourceforge.net" u
+            if (u == zip) found = 1
+            if (u == zip ".asc") side = 1
+        }
+        END {exit !(found && !side)}' "$pgpZipStage/release-hrefs"
 )
-_PGP_FetchSidecar_() (
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin; export PATH
+
+_PGP_FetchSidecar_()
+(
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    export PATH
     umask 077
     side="$pgpZipStage/firmware.asc"
     url="$release_link.asc/download"
-    # Bound disk use even with older curl versions that cannot enforce
-    # --max-filesize on chunked transfers. Never interpret a partial file.
-    if meta=$( (ulimit -f 64 || exit 1; curl -q -fLsS --proto '=https' --proto-redir '=https' \
-       --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 60 \
-       --max-filesize 16384 -o "$side" -w '%{http_code} %{url_effective}' "$url") ); then rc=0; else rc=$?; fi
+
+    # Bound disk use even on older curl builds. #
+    if meta="$( (
+        ulimit -f 64 || exit 1
+        curl -q -fLsS --proto '=https' --proto-redir '=https' \
+            --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 60 \
+            --max-filesize 16384 -o "$side" -w '%{http_code} %{url_effective}' "$url"
+    ) )"
+    then rc=0
+    else rc=$?
+    fi
+
     case "$rc:$meta" in
-        '0:200 https://'*)
+        '0:200 https://'* )
             [ -f "$side" ] && [ ! -L "$side" ] && [ -s "$side" ] || exit 1
-            n=$(wc -c < "$side") || exit 1
+            n="$(wc -c < "$side")" || exit 1
             [ "$n" -le 16384 ] || exit 1
-            printf '%s\n' present;;
-        # Some older curl builds enforce --max-filesize before -f on a
-        # large 404 error body. Accept that status ONLY with exact final
-        # GET HTTP 404 metadata and independent official listing evidence.
-        # HEAD diagnostics, mirror 404s and other size errors never qualify.
+            printf '%s\n' present
+            ;;
+        # Older curl may return 63 for a large 404 error page. #
         "22:404 $url"|"22:404 $release_link.asc"|"63:404 $url"|"63:404 $release_link.asc")
             rm -f "$side" || exit 1
             _PGP_ConfirmLegacyAbsence_ || exit 1
-            printf '%s\n' absent;;
+            printf '%s\n' absent
+            ;;
         *)
-            status=${meta%% *}
-            case "$status" in [0-9][0-9][0-9]) ;; *) status=unknown;; esac
-            case "$meta" in "$status $url"|"$status $release_link.asc") official=yes;; *) official=no;; esac
+            status="${meta%% *}"
+            case "$status" in
+                [0-9][0-9][0-9]) ;;
+                *) status=unknown ;;
+            esac
+            case "$meta" in
+                "$status $url"|"$status $release_link.asc") official=yes ;;
+                *) official=no ;;
+            esac
             printf 'PGP sidecar GET rejected: curl=%s HTTP=%s exact-official-url=%s\n' "$rc" "$status" "$official" >&2
-            exit 1;;
+            exit 1
+            ;;
     esac
 )
+
 _PGP_StageOnline_()
 {
-    _PGP_ReleaseIdentity_ || { _PGP_Fail_ 'unexpected release identity'; return 1; }
+    if ! _PGP_ReleaseIdentity_
+    then
+        _PGP_Fail_ 'unexpected release identity'
+        return 1
+    fi
     pgpOriginalZip="$FW_ZIP_FPATH"
-    pgpZipStage=$(_PGP_PrivateDir_ "$FW_ZIP_DIR") || { _PGP_Fail_ 'cannot create private ZIP staging directory'; return 1; }
-    pgpBinStage=$(_PGP_PrivateDir_ "$FW_BIN_DIR") || { _PGP_Fail_ 'cannot create private image staging directory'; return 1; }
+
+    if ! pgpZipStage="$(_PGP_PrivateDir_ "$FW_ZIP_DIR")"
+    then
+        _PGP_Fail_ 'cannot create private ZIP staging directory'
+        return 1
+    fi
+    if ! pgpBinStage="$(_PGP_PrivateDir_ "$FW_BIN_DIR")"
+    then
+        _PGP_Fail_ 'cannot create private image staging directory'
+        return 1
+    fi
     FW_ZIP_FPATH="$pgpZipStage/$pgpArchiveName"
     FW_BIN_DIR="$pgpBinStage"
     return 0
 }
+
 _PGP_AuthenticateArchive_()
 {
-    local state decision rc
+    local state  decision  rc
     pgpArchiveVerified=false
     pgpArchiveDigest=""
-    [ -f "$FW_ZIP_FPATH" ] && [ -s "$FW_ZIP_FPATH" ] && [ ! -L "$FW_ZIP_FPATH" ] || { _PGP_Fail_ 'archive missing or unsafe'; return 1; }
-    state=$(_PGP_FetchSidecar_) || state=error
-    decision=$(pgp15_decide rmerlin online "$release_version" "$state" normal) || {
-        case "$state" in absent) _PGP_Fail_ 'mandatory signature missing';; error) _PGP_Fail_ 'signature acquisition failed or absence not established';; *) _PGP_Fail_ 'signature policy rejected';; esac
+
+    if [ ! -f "$FW_ZIP_FPATH" ] || [ ! -s "$FW_ZIP_FPATH" ] || [ -L "$FW_ZIP_FPATH" ]
+    then
+        _PGP_Fail_ 'archive missing or unsafe'
         return 1
-    }
-    # Bind the bytes admitted here to the bytes subsequently extracted.
-    # The private directory is the write-protection boundary; the digest
-    # also catches accidental corruption/substitution between operations.
-    pgpArchiveDigest=$(_PGP_SHA256_ "$FW_ZIP_FPATH") || { _PGP_Fail_ 'cannot hash staged archive'; return 1; }
+    fi
+    state="$(_PGP_FetchSidecar_)" || state=error
+    if ! decision="$(_PGP_GetDecision_ rmerlin online "$release_version" "$state" normal)"
+    then
+        case "$state" in
+            absent) _PGP_Fail_ 'mandatory signature missing' ;;
+            error) _PGP_Fail_ 'signature acquisition failed or absence not established' ;;
+            *) _PGP_Fail_ 'signature policy rejected' ;;
+        esac
+        return 1
+    fi
+
+    # Bind verification to the archive subsequently extracted. #
+    if ! pgpArchiveDigest="$(_PGP_SHA256_ "$FW_ZIP_FPATH")"
+    then
+        _PGP_Fail_ 'cannot hash staged archive'
+        return 1
+    fi
     case "$decision" in
-      VERIFY_PGP)
-        if _PGP_RunEmbeddedVerifier_ "$FW_ZIP_FPATH" "$pgpZipStage/firmware.asc"; then :; else
-            rc=$?
-            case "$rc" in
-                1) _PGP_Fail_ 'signature does not authenticate archive';;
-                2|3) _PGP_Fail_ 'malformed or unsupported signature';;
-                4|6) _PGP_Fail_ 'verification I/O or native utility failure';;
-                5) _PGP_Fail_ 'signing key or clock rejected by trust policy';;
-                *) _PGP_Fail_ 'unexpected verifier failure';;
-            esac
+        VERIFY_PGP)
+            if _PGP_RunEmbeddedVerifier_ "$FW_ZIP_FPATH" "$pgpZipStage/firmware.asc"
+            then
+                Say 'OpenPGP signature verification passed (pinned RMerlin key). Independent image SHA256 still required.'
+            else
+                rc=$?
+                case "$rc" in
+                    1) _PGP_Fail_ 'signature does not authenticate archive' ;;
+                    2|3) _PGP_Fail_ 'malformed or unsupported signature' ;;
+                    4|6) _PGP_Fail_ 'verification I/O or native utility failure' ;;
+                    5) _PGP_Fail_ 'signing key or clock rejected by trust policy' ;;
+                    *) _PGP_Fail_ 'unexpected verifier failure' ;;
+                esac
+                return 1
+            fi
+            ;;
+        CHECK_INDEPENDENT_SHA256)
+            Say 'Legacy online release: official sidecar absence established. Independent image SHA256 required.'
+            ;;
+        *)
+            _PGP_Fail_ 'unexpected verification decision'
             return 1
-        fi
-        Say 'OpenPGP signature verification passed (pinned RMerlin key). Independent image SHA256 still required.';;
-      CHECK_INDEPENDENT_SHA256)
-        Say 'Legacy online release: official sidecar absence established. Independent image SHA256 required.';;
-      *) _PGP_Fail_ 'unexpected verification decision'; return 1;;
+            ;;
     esac
     pgpArchiveVerified=true
     return 0
 }
+
 _PGP_ExtractOnline_()
 {
-    # Only extract named entries to regular files we create ourselves using
-    # unzip -p. Never let ZIP metadata choose destination paths/permissions.
     [ "$pgpArchiveVerified" = true ] && [ -f "$FW_ZIP_FPATH" ] && [ ! -L "$FW_ZIP_FPATH" ] || return 1
-    local list="$pgpZipStage/members.list" selected="$pgpZipStage/members.safe"
-    local name size actual
+    local list="$pgpZipStage/members.list"  selected="$pgpZipStage/members.safe"
+    local name  size  actual
+
     [ -n "$pgpArchiveDigest" ] || return 1
-    actual=$(_PGP_SHA256_ "$FW_ZIP_FPATH") || return 1
+    actual="$(_PGP_SHA256_ "$FW_ZIP_FPATH")" || return 1
     [ "$actual" = "$pgpArchiveDigest" ] || return 1
-    (PATH=/bin:/usr/bin:/sbin:/usr/sbin; export PATH; ulimit -f 64 || exit 1; LC_ALL=C unzip -l "$FW_ZIP_FPATH" > "$list") || return 1
+    (
+        PATH=/bin:/usr/bin:/sbin:/usr/sbin
+        export PATH
+        ulimit -f 64 || exit 1
+        LC_ALL=C unzip -l "$FW_ZIP_FPATH" > "$list"
+    ) || return 1
+
+    # Accept only bounded, flat archive entries for the selected release. #
     LC_ALL=C awk -v stem="$pgpArchiveStem" '
-      /^Archive: / && !header {header=1; next}
-      /^[[:space:]]*Length[[:space:]]+Date[[:space:]]+Time[[:space:]]+Name[[:space:]]*$/ && header && !columns {columns=1;next}
-      /^[[:space:]-]+$/ && columns && !rows {rows=1;next}
-      /^[[:space:]-]+$/ && rows && !footer {footer=1;next}
-      rows && !footer {
-        if(NF!=4 || $1!~/^[0-9]+$/ || $2!~/^[0-9-]+$/ || $3!~/^[0-9:]+$/ || $4!~/^[A-Za-z0-9_.-]+$/ || seen[$4]++ || ++count>16){bad=1;next}
-        n=$4; sz=$1+0; total+=sz
-        if(n ~ /^README[A-Za-z0-9_.-]*$/) {if(sz>4194304)bad=1;next}
-        if(n=="sha256sum.sha256" || n ~ /^Changelog-(NG|386|3006)[.]txt$/) {if(sz<1 || sz>4194304)bad=1}
-        else if((index(n,stem "_")==1 || n==stem ".w" || n==stem ".pkgtb") && n ~ /[.](w|pkgtb)$/) {if(sz<1 || sz>536870912 || ++images>2)bad=1}
-        else {bad=1;next}
-        printf "%s %.0f\n",n,sz; next
-      }
-      footer && !summary {if(NF!=3 || $1+0!=total || $2+0!=count || $3!~/^files?$/)bad=1; summary=1;next}
-      {bad=1}
-      END{if(bad || !header || !columns || !footer || !summary || images<1 || total>1073741824)exit 1}
+        /^Archive: / && !header {header = 1; next}
+        /^[[:space:]]*Length[[:space:]]+Date[[:space:]]+Time[[:space:]]+Name[[:space:]]*$/ && header && !columns {columns = 1; next}
+        /^[[:space:]-]+$/ && columns && !rows {rows = 1; next}
+        /^[[:space:]-]+$/ && rows && !footer {footer = 1; next}
+        rows && !footer {
+            if (NF != 4 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9-]+$/ ||
+                $3 !~ /^[0-9:]+$/ || $4 !~ /^[A-Za-z0-9_.-]+$/ || seen[$4]++ || ++count > 16) {
+                bad = 1
+                next
+            }
+            n = $4
+            sz = $1 + 0
+            total += sz
+            if (n ~ /^README[A-Za-z0-9_.-]*$/) {
+                if (sz > 4194304) bad = 1
+                next
+            }
+            if (n == "sha256sum.sha256" || n ~ /^Changelog-(NG|386|3006)[.]txt$/) {
+                if (sz < 1 || sz > 4194304) bad = 1
+            }
+            else if ((index(n, stem "_") == 1 || n == stem ".w" || n == stem ".pkgtb") && n ~ /[.](w|pkgtb)$/) {
+                if (sz < 1 || sz > 536870912 || ++images > 2) bad = 1
+            }
+            else {
+                bad = 1
+                next
+            }
+            printf "%s %.0f\n", n, sz
+            next
+        }
+        footer && !summary {
+            if (NF != 3 || $1 + 0 != total || $2 + 0 != count || $3 !~ /^files?$/) bad = 1
+            summary = 1
+            next
+        }
+        {bad = 1}
+        END {
+            if (bad || !header || !columns || !footer || !summary || images < 1 || total > 1073741824) exit 1
+        }
     ' "$list" > "$selected" || return 1
-    while read -r name size; do
+
+    # Extract into our own files, never archive-specified paths. #
+    while read -r name size
+    do
         [ ! -e "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || return 1
-        # File-size resource cap; exact length checked after extraction.
-        (PATH=/bin:/usr/bin:/sbin:/usr/sbin; export PATH; umask 077
-         ulimit -f "$((size / 512 + 2))" || exit 1
-         unzip -p "$FW_ZIP_FPATH" "$name" > "$FW_BIN_DIR/$name") || return 1
-        actual=$(wc -c < "$FW_BIN_DIR/$name") || return 1
+        (
+            PATH=/bin:/usr/bin:/sbin:/usr/sbin
+            export PATH
+            umask 077
+            ulimit -f "$((size / 512 + 2))" || exit 1
+            unzip -p "$FW_ZIP_FPATH" "$name" > "$FW_BIN_DIR/$name"
+        ) || return 1
+        actual="$(wc -c < "$FW_BIN_DIR/$name")" || return 1
         [ "$actual" -eq "$size" ] && [ -f "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || return 1
     done < "$selected"
-    actual=$(_PGP_SHA256_ "$FW_ZIP_FPATH") || return 1
+
+    actual="$(_PGP_SHA256_ "$FW_ZIP_FPATH")" || return 1
     [ "$actual" = "$pgpArchiveDigest" ] || return 1
-    # Preserve the existing USB archive retention behavior; the archive is
-    # no longer an installation input after extraction. No stale sidecars.
-    if printf '%s\n' "$pgpOriginalZip" | grep -qE '^(/tmp/mnt/|/tmp/opt/|/opt/)'; then
+
+    # Preserve ZIP retention on USB-attached storage. #
+    if printf '%s\n' "$pgpOriginalZip" | grep -qE '^(/tmp/mnt/|/tmp/opt/|/opt/)'
+    then
         _ValidateUSBMountPoint_ "$FW_ZIP_BASE_DIR" 1 || return 1
         [ ! -d "$pgpOriginalZip" ] && [ ! -L "$pgpOriginalZip" ] || return 1
         mv -f "$FW_ZIP_FPATH" "$pgpOriginalZip" || return 1
@@ -6990,65 +7118,81 @@ _PGP_ExtractOnline_()
     FW_ZIP_FPATH="$pgpOriginalZip"
     return 0
 }
+
 _PGP_ValidateUpload_()
 {
     [ "${pgpArchiveVerified:-false}" = true ] && [ -n "${pgpImageDigest:-}" ] || return 1
     [ "$firmware_file" = "$pgpImagePath" ] && [ "$firmware_file" = "$pgpBinStage/${firmware_file##*/}" ] || return 1
     [ ! -L "$pgpBinStage" ] && [ ! -L "$firmware_file" ] || return 1
+
     local actual
-    actual=$(_PGP_SHA256_ "$firmware_file") || return 1
+    actual="$(_PGP_SHA256_ "$firmware_file")" || return 1
     [ "$actual" = "$pgpImageDigest" ]
 }
 
-# PGP-15 policy library. No downloads, extraction, or flash authorization.
-# Inputs must be derived by the trusted MerlinAU caller, not user overrides.
-# pgp15_requirement PUBLISHER MODE NORMALIZED_VERSION
-pgp15_requirement() (
+##---------------------------------------##
+## Added by ExtremeFiretop [2024-Dec-09] ##
+##---------------------------------------##
+# PUBLISHER MODE NORMALIZED_VERSION #
+_PGP_GetRequirement_()
+(
     [ "$#" -eq 3 ] || exit 2
-    case "$2" in online|offline) ;; *) exit 2 ;; esac
+    case "$2" in
+        online|offline) ;;
+        *) exit 2 ;;
+    esac
     case "$1" in
         gnuton) printf '%s\n' GNUTON_EXISTING_CHECKSUM; exit 0 ;;
         rmerlin) ;;
         *) exit 5 ;;
     esac
-    # Classification only: offline access still requires fresh manual authorization
-    # in pgp15_decide. No version can change online enforcement.
-    if [ "$2" = offline ]; then printf '%s\n' MANUAL_OFFLINE_SHA256; exit 0; fi
-    # Only canonical, bounded stable versions within reviewed legacy ranges.
-    # Planned signing boundaries per RMerlin (2026-12-09, SNBForums #15):
-    # 3004.388.13_2 and 3006.102.10; reconfirm before production rollout.
-    # Unknown branches, suffixes, malformed versions default to PGP_REQUIRED.
-    case "$3" in ''|*[!0-9.]*) printf '%s\n' PGP_REQUIRED; exit 0 ;; esac
+    if [ "$2" = offline ]
+    then
+        printf '%s\n' MANUAL_OFFLINE_SHA256
+        exit 0
+    fi
+
+    # Planned signing boundaries: 3004.388.13_2 and 3006.102.10. #
+    case "$3" in
+        ''|*[!0-9.]*) printf '%s\n' PGP_REQUIRED; exit 0 ;;
+    esac
     LC_ALL=C awk -v v="$3" 'BEGIN {
-        n=split(v,a,"[.]"); legacy=0
-        if (n==4) {
-            valid=1
-            for(i=1;i<=4;i++) if(a[i]!~/^(0|[1-9][0-9]*)$/ || length(a[i])>6) valid=0
-            if(valid && a[1]==3004 && a[2]==386 && (a[3]<14 || (a[3]==14 && a[4]<=2))) legacy=1
-            if(valid && a[1]==3004 && a[2]==388 && (a[3]<13 || (a[3]==13 && a[4]<=1))) legacy=1
-            if(valid && a[1]==3006 && a[2]==102 && a[3]<10) legacy=1
+        n = split(v, a, "[.]")
+        legacy = 0
+        if (n == 4) {
+            valid = 1
+            for (i = 1; i <= 4; i++) {
+                if (a[i] !~ /^(0|[1-9][0-9]*)$/ || length(a[i]) > 6) valid = 0
+            }
+            if (valid && a[1] == 3004 && a[2] == 386 && (a[3] < 14 || (a[3] == 14 && a[4] <= 2))) legacy = 1
+            if (valid && a[1] == 3004 && a[2] == 388 && (a[3] < 13 || (a[3] == 13 && a[4] <= 1))) legacy = 1
+            if (valid && a[1] == 3006 && a[2] == 102 && a[3] < 10) legacy = 1
         }
         print (legacy ? "LEGACY_ONLINE_SHA256" : "PGP_REQUIRED")
     }'
 )
-# pgp15_decide PUBLISHER MODE VERSION SIDECAR_STATE EXECUTION_CONTEXT
-# normal: online path (including interactive online updates);
-# manual-confirmed: exclusively the existing interactive offline menu after
-# fresh YES risk acceptance. Never derive from CLI, saved flags or file labels.
-# present: exact sidecar selected; absent: positively established absence;
-# error: transport/ambiguous discovery; not-checked: GNUton online existing path.
-# Manual offline ignores all signature inputs; caller must not discover sidecars.
-# Exit 0 means a NEXT STEP was selected, never authorization to flash.
-pgp15_decide() (
+
+# PUBLISHER MODE VERSION SIDECAR_STATE EXECUTION_CONTEXT #
+_PGP_GetDecision_()
+(
     [ "$#" -eq 5 ] || exit 2
-    case "$2" in online|offline) ;; *) exit 2 ;; esac
-    case "$5" in normal|manual-confirmed) ;; *) exit 2 ;; esac
-    case "$2:$5" in online:normal|offline:manual-confirmed) ;; *) exit 5 ;; esac
-    req=$(pgp15_requirement "$1" "$2" "$3") || exit "$?"
-    # Manual offline is administrator-supplied firmware, never a PGP path.
-    # Return before examining sidecar state, but only after mode/context and
-    # publisher checks have succeeded. Checksum and flash gates remain pending.
-    if [ "$2" = offline ]; then
+    case "$2" in
+        online|offline) ;;
+        *) exit 2 ;;
+    esac
+    case "$5" in
+        normal|manual-confirmed) ;;
+        *) exit 2 ;;
+    esac
+    case "$2:$5" in
+        online:normal|offline:manual-confirmed) ;;
+        *) exit 5 ;;
+    esac
+    req="$(_PGP_GetRequirement_ "$1" "$2" "$3")" || exit "$?"
+
+    # Only the interactive offline menu grants manual-confirmed. #
+    if [ "$2" = offline ]
+    then
         case "$req" in
             MANUAL_OFFLINE_SHA256) printf '%s\n' CHECK_BUNDLED_SHA256 ;;
             GNUTON_EXISTING_CHECKSUM) printf '%s\n' GNUTON_EXISTING_CHECKSUM ;;
@@ -7056,7 +7200,10 @@ pgp15_decide() (
         esac
         exit 0
     fi
-    case "$4" in present|absent|error|not-checked) ;; *) exit 2 ;; esac
+    case "$4" in
+        present|absent|error|not-checked) ;;
+        *) exit 2 ;;
+    esac
     case "$req:$4" in
         PGP_REQUIRED:present|LEGACY_ONLINE_SHA256:present) printf '%s\n' VERIFY_PGP ;;
         LEGACY_ONLINE_SHA256:absent) printf '%s\n' CHECK_INDEPENDENT_SHA256 ;;
@@ -7065,8 +7212,11 @@ pgp15_decide() (
     esac
 )
 
-_PGP_RunEmbeddedVerifier_() (
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin; export PATH
+# Keep the embedded verifier and trust policy byte-for-byte intact. #
+_PGP_RunEmbeddedVerifier_()
+(
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    export PATH
     umask 077
     bundle=$(_PGP_PrivateDir_ /tmp) || exit 4
     trap 'rm -rf -- "$bundle"' 0
@@ -7320,13 +7470,15 @@ MERLINAU_EMBEDDED_TRUST_14
     sh "$bundle/verify-trusted.sh" rmerlin "$1" "$2"
 )
 
+##----------------------------------------##
+## Modified by Martinski W. [2024-Nov-18] ##
+##----------------------------------------##
 _DownloadForMerlin_()
 {
     _PGP_StageOnline_ || return 1
-    # Existing archive downloader; unlike the old path require its exit code.
     if ! wget --tries=5 --waitretry=5 --retry-connrefused \
          -O "$FW_ZIP_FPATH" "$release_link"
-    then return 1; fi
+    then return 1 ; fi
     _PGP_AuthenticateArchive_
 }
 
@@ -7584,7 +7736,7 @@ _CheckOnlineFirmwareSHA256_()
         if ! theChecksums="$(curl -q -Lfs --proto '=https' --proto-redir '=https' --retry 3 --retry-delay 5 --retry-connrefused \
             --connect-timeout 30 --max-time 60 \
             "$FW_SHA256_MIRROR_URL" 2>/dev/null)"
-        then theChecksums=""; fi
+        then theChecksums="" ; fi
 
         if [ -n "$theChecksums" ]
         then
@@ -7616,7 +7768,6 @@ _CheckOnlineFirmwareSHA256_()
         return 1
     fi
 
-    # Record the actual independently checked bytes, not a second unbound hash.
     pgpImageDigest="$fw_sig"
     pgpImagePath="$firmware_file"
     Say "SHA256 signature check for firmware image file passed successfully [source: ${checksumSource}]"
@@ -11153,7 +11304,7 @@ _RunOfflineUpdateNow_()
     _ShowLogo_
     printf "\n---------------------------------------------------\n"
 
-    pgpManualConfirmed=true  # Fresh YES above, scoped to this menu invocation.
+    pgpManualConfirmed=true
     offlineUpdateTrigger=true
     theMenuReturnPromptMsg="$advnMenuReturnPromptStr"
 
@@ -11295,10 +11446,10 @@ _Unmount_Eject_USB_Drives_()
 ##----------------------------------------##
 _RunFirmwareUpdateNow_()
 {
-    # Do not discover signatures or alter extraction/checksums for either
-    # manual offline publisher. Never accept persisted risk flags as authority.
-    if "$offlineUpdateTrigger"; then
-        if ! "$isInteractive" || ! "$inMenuMode" || [ "${pgpManualConfirmed:-false}" != true ]; then
+    if "$offlineUpdateTrigger"
+    then
+        if ! "$isInteractive" || ! "$inMenuMode" || [ "${pgpManualConfirmed:-false}" != true ]
+        then
             Say "${REDct}**ERROR**${NOct}: Offline update requires fresh interactive authorization."
             return 1
         fi
@@ -11306,14 +11457,16 @@ _RunFirmwareUpdateNow_()
         _RunFirmwareUpdateNowImpl_ "$@"
         return "$?"
     fi
-    if "$isGNUtonFW"; then
+    if "$isGNUtonFW"
+    then
         _RunFirmwareUpdateNowImpl_ "$@"
         return "$?"
     fi
-    # ash/dash dynamic scope confines private staging to this online attempt.
-    local FW_BIN_DIR="$FW_BIN_DIR" FW_ZIP_FPATH="$FW_ZIP_FPATH"
-    local pgpZipStage="" pgpBinStage="" pgpOriginalZip="" pgpArchiveName="" pgpArchiveStem=""
-    local pgpArchiveVerified=false pgpArchiveDigest="" pgpImageDigest="" pgpImagePath="" result
+    # Scope staging to this update attempt. #
+    local FW_BIN_DIR="$FW_BIN_DIR"  FW_ZIP_FPATH="$FW_ZIP_FPATH"
+    local pgpZipStage=""  pgpBinStage=""  pgpOriginalZip=""
+    local pgpArchiveName=""  pgpArchiveStem=""  pgpArchiveVerified=false
+    local pgpArchiveDigest=""  pgpImageDigest=""  pgpImagePath=""  result
     keepZIPfile=0
     _RunFirmwareUpdateNowImpl_ "$@"
     result=$?
@@ -11655,7 +11808,8 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     else
         _PGP_ExtractOnline_
         retCode="$?"
-        if [ "$retCode" -ne 0 ]; then
+        if [ "$retCode" -ne 0 ]
+        then
             Say "${REDct}**ERROR**${NOct}: Online archive extraction rejected. Firmware update cancelled."
             _SendEMailNotification_ FAILED_FW_UNZIP_STATUS
         fi
@@ -11681,8 +11835,10 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     check_memory_and_prompt_reboot "$requiredRAM_kb" "$availableRAM_kb"
 
     # Navigate to the firmware directory
-    if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW"; then
-        if ! cd "$FW_BIN_DIR"; then
+    if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW"
+    then
+        if ! cd "$FW_BIN_DIR"
+        then
             _PGP_Fail_ 'private image staging unavailable'
             _Reset_LEDs_
             return 1
@@ -11788,12 +11944,13 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
             _CheckFirmwareMD5_
             retCode="$?"
         else
-            # Private extraction permits only flat model/version-bound entries.
-            # Require exactly one regular selected image and bind its full path.
             case "$firmware_file" in
-                ''|*[!A-Za-z0-9_.-]*) retCode=1;;
-                *) firmware_file="$FW_BIN_DIR/$firmware_file"
-                   _CheckOnlineFirmwareSHA256_; retCode="$?";;
+                ''|*[!A-Za-z0-9_.-]*) retCode=1 ;;
+                *)
+                    firmware_file="$FW_BIN_DIR/$firmware_file"
+                    _CheckOnlineFirmwareSHA256_
+                    retCode="$?"
+                    ;;
             esac
         fi
     fi
@@ -12018,8 +12175,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
             fi
         fi
 
-        # Recheck the exact independently validated private image immediately
-        # before upgrade.cgi, after services/USB unmount and login preparation.
+        # Recheck the verified image after USB unmount and service preparation. #
         if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW" && ! _PGP_ValidateUpload_
         then
             _MsgToSysLog_ "**ERROR**: Verified online firmware image changed or is unavailable before upload. Flash cancelled." "$pLogERROR"
