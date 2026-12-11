@@ -7076,9 +7076,8 @@ _PGP_AuthenticateArchive_()
 {
     local state  decision  rc
     pgpArchiveVerified=false
-    pgpArchiveDigest=""
 
-    if [ ! -f "$FW_ZIP_FPATH" ] || [ ! -s "$FW_ZIP_FPATH" ] || [ -L "$FW_ZIP_FPATH" ]
+    if [ ! -s "$FW_ZIP_FPATH" ] || ! _PGP_PathPermissions_ "$FW_ZIP_FPATH" file >/dev/null
     then
         _PGP_Fail_ 'F/W Update ZIP file NOT found or invalid'
         return 1
@@ -7094,12 +7093,6 @@ _PGP_AuthenticateArchive_()
         return 1
     fi
 
-    # Bind verification to the archive subsequently extracted. #
-    if ! pgpArchiveDigest="$(_PGP_SHA256_ "$FW_ZIP_FPATH")"
-    then
-        _PGP_Fail_ 'Unable to calculate the SHA256 checksum of the F/W Update ZIP file'
-        return 1
-    fi
     case "$decision" in
         VERIFY_PGP)
             if _PGP_RunEmbeddedVerifier_ "$FW_ZIP_FPATH" "$pgpZipStage/firmware.asc"
@@ -7131,13 +7124,11 @@ _PGP_AuthenticateArchive_()
 
 _PGP_ExtractOnline_()
 {
-    [ "$pgpArchiveVerified" = true ] && [ -f "$FW_ZIP_FPATH" ] && [ ! -L "$FW_ZIP_FPATH" ] || return 1
+    [ "$pgpArchiveVerified" = true ] && [ -s "$FW_ZIP_FPATH" ] && \
+       _PGP_PathPermissions_ "$FW_ZIP_FPATH" file >/dev/null || return 1
     local list="$pgpZipStage/members.list"  selected="$pgpZipStage/members.safe"
     local name  size  actual
 
-    [ -n "$pgpArchiveDigest" ] || return 1
-    actual="$(_PGP_SHA256_ "$FW_ZIP_FPATH")" || return 1
-    [ "$actual" = "$pgpArchiveDigest" ] || return 1
     (
         PATH=/bin:/usr/bin:/sbin:/usr/sbin
         export PATH
@@ -7205,9 +7196,6 @@ _PGP_ExtractOnline_()
         [ "$actual" -eq "$size" ] && [ -f "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || return 1
     done < "$selected"
 
-    actual="$(_PGP_SHA256_ "$FW_ZIP_FPATH")" || return 1
-    [ "$actual" = "$pgpArchiveDigest" ] || return 1
-
     # Preserve ZIP retention on USB-attached storage. #
     if printf '%s\n' "$pgpOriginalZip" | grep -qE '^(/tmp/mnt/|/tmp/opt/|/opt/)'
     then
@@ -7220,19 +7208,6 @@ _PGP_ExtractOnline_()
     pgpZipStage=""
     FW_ZIP_FPATH="$pgpOriginalZip"
     return 0
-}
-
-_PGP_ValidateUpload_()
-{
-    [ "${pgpArchiveVerified:-false}" = true ] && [ -n "${pgpImageDigest:-}" ] || return 1
-    [ "$firmware_file" = "$pgpImagePath" ] && [ "$firmware_file" = "$pgpBinStage/${firmware_file##*/}" ] || return 1
-    [ ! -L "$pgpBinStage" ] && [ ! -L "$firmware_file" ] || return 1
-    [ "$(_PGP_CanonicalDir_ "$pgpBinStage")" = "$pgpBinStage" ] || return 1
-    _PGP_PathPermissions_ "$pgpBinStage" dir >/dev/null || return 1
-
-    local actual
-    actual="$(_PGP_SHA256_ "$firmware_file")" || return 1
-    [ "$actual" = "$pgpImageDigest" ]
 }
 
 ##---------------------------------------##
@@ -7869,8 +7844,6 @@ _CheckOnlineFirmwareSHA256_()
         return 1
     fi
 
-    pgpImageDigest="$fw_sig"
-    pgpImagePath="$firmware_file"
     Say "SHA256 signature check for firmware image file passed successfully [source: ${checksumSource}]"
     return 0
 }
@@ -11568,7 +11541,7 @@ _RunFirmwareUpdateNow_()
     local FW_ZIP_DIR="$FW_ZIP_DIR"  FW_ZIP_FPATH="$FW_ZIP_FPATH"
     local pgpZipStage=""  pgpBinStage=""  pgpOriginalZip=""
     local pgpArchiveName=""  pgpArchiveStem=""  pgpArchiveVerified=false
-    local pgpArchiveDigest=""  pgpImageDigest=""  pgpImagePath=""  result
+    local result
     keepZIPfile=0
     _RunFirmwareUpdateNowImpl_ "$@"
     result=$?
@@ -12097,13 +12070,6 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
         fi
     fi
 
-    if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW" && ! _PGP_ValidateUpload_
-    then
-        _PGP_Fail_ 'Verified firmware image file NOT found or has changed'
-        _DoCleanUp_ 1 "$keepZIPfile" "$keepWfile"
-        return 1
-    fi
-
     # Restore any temporary TrendMicro NVRAM values before the flash path
     # can perform or trigger an NVRAM commit. Keep the RAM-heavy processes
     # stopped; the router reboot will restore their normal runtime state.
@@ -12278,16 +12244,6 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
             fi
         fi
 
-        # Recheck the verified image after USB unmount and service preparation. #
-        if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW" && ! _PGP_ValidateUpload_
-        then
-            _MsgToSysLog_ "**ERROR**: Verified firmware image file NOT found or has changed. F/W Update cancelled." "$pLogERROR"
-            _ClearFWUpdateGuard_
-            _PGP_Cleanup_
-            _ReleaseLock_
-            /sbin/service reboot
-            return 1
-        fi
         echo
         Say "Flashing ${GRNct}${firmware_file}${NOct}...\n${REDct}Please wait for reboot in about 4 minutes or less.${NOct}"
         echo
