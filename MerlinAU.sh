@@ -61,7 +61,6 @@ readonly RMERLIN_PGP_KEY_CREATED="1796746043"
 readonly RMERLIN_PGP_KEY_EXPIRES="0"
 readonly RMERLIN_PGP_FINGERPRINT="D23F7FBF90A6F88DC0E8B69CCD2CD32D0C0E77AE"
 readonly RMERLIN_PGP_KEY_SHA256="87471ad15b2749848e2b8dff07b1c2f1e8d2279577c180be638d75b5fa697b4d"
-readonly PGP_VERIFIER_SHA256="31f4462bd2d9c87fb23fe0b092da2f9db0a2d643ced0cc7f5bfbc97c580d103d"
 readonly RMERLIN_PGP_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
 MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAvTxIFpnQGNF3GcCyqkFx
 oDdSL5l0A83wiynAkGYAQX/sJRP55nzJC29XjTIBMsoauthJ6Cny3wHA/fYHvrYY
@@ -7104,187 +7103,171 @@ _PGP_GetDecision_()
     esac
 )
 
-# Embedded PGP verifier and trusted signing key policy #
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-09] ##
+##---------------------------------------##
+# Verify RMerlin's PGP signature #
 _PGP_RunEmbeddedVerifier_()
 (
+    [ "$#" -eq 3 ] || exit 2
     PATH=/bin:/usr/bin:/sbin:/usr/sbin
-    export PATH
+    LC_ALL=C
+    export PATH LC_ALL
     umask 077
-    local bundle="$3"  hash  now
+    # Match the standalone verifier's shell options. #
+    set +u
+    set +e
+    set -f
+    IFS="$(printf ' \t\n_')"
+    IFS="${IFS%_}"
+    trap 'exit 4' HUP INT QUIT TERM
+    local now
+    [ -d "$3" ] && [ ! -L "$3" ] || exit 4
     [ "$RMERLIN_PGP_KEY_STATE" = active ] || exit 5
     now="$(date +%s)" || exit 4
     case "$now" in ''|*[!0-9]*) exit 5 ;; esac
     [ "${#now}" -le 10 ] && [ "$now" -ge "$RMERLIN_PGP_KEY_CREATED" ] || exit 5
     if [ "$RMERLIN_PGP_KEY_EXPIRES" -ne 0 ] && [ "$now" -ge "$RMERLIN_PGP_KEY_EXPIRES" ]
     then exit 5 ; fi
-    cat > "$bundle/pgpverify.sh" <<'MERLINAU_EMBEDDED_VERIFIER_011' || exit 4
-#!/bin/sh
-# MerlinAU Option E proof of concept, 0.1.1 — NOT approved for firmware flashing.
-# Restricted OpenPGP v4 detached RSA-4096 binary-document verification.
-# Usage: sh pgpverify.sh PEM ARCHIVE SIGNATURE PEM_SHA256 SIGNER_FINGERPRINT
-# Last two arguments must come from reviewed, trusted local policy, NOT a download.
-# Run with a trusted native-only PATH. Caller must protect staging files from writes.
-# Exit: 0 valid; 1 verification rejected; 2 malformed; 3 unsupported;
-#       4 I/O/internal; 5 trust/time policy; 6 missing utility.
-LC_ALL=C; export LC_ALL
-umask 077
-set -f
-fail() { code=$1; shift; printf 'pgpverify: %s\n' "$*" >&2; exit "$code"; }
-[ "$#" -eq 5 ] || fail 2 'usage: PEM ARCHIVE SIGNATURE PEM_SHA256 SIGNER_FINGERPRINT'
-PUB=$1 FILE=$2 SIG=$3 PIN=$4 FP=$5
-case "$PIN" in *[!0-9a-f]*|'') fail 5 'invalid PEM pin (lowercase hex required)';; esac
-case "$FP" in *[!0-9A-F]*|'') fail 5 'invalid signer fingerprint (uppercase hex required)';; esac
-[ "${#PIN}" -eq 64 ] && [ "${#FP}" -eq 40 ] || fail 5 'invalid trust pin length'
-for util in which awk hexdump dd wc cat mkdir rm openssl date; do
-    which "$util" >/dev/null 2>&1 || fail 6 "missing utility: $util"
-done
-for path in "$PUB" "$FILE" "$SIG"; do
-    [ -f "$path" ] && [ -r "$path" ] || fail 4 'input not a readable regular file'
-done
-# Exclusive mkdir; never reuse an existing directory, including symlinks.
-T=; i=0
-while [ "$i" -lt 32 ]; do
-    candidate=/tmp/merlinau-pgp.$$.$i
-    if mkdir "$candidate" 2>/dev/null; then T=$candidate; break; fi
-    i=$((i+1))
-done
-[ -n "$T" ] || fail 4 'cannot allocate private temporary directory'
-trap 'rm -rf "$T"' 0
-trap 'exit 4' HUP INT QUIT TERM
-size() { wc -c < "$1"; }
-expect_size() {
-    actual=$(size "$1") || fail 4 'cannot measure intermediate'
-    [ "$actual" -eq "$2" ] || fail 4 'unexpected intermediate size'
-}
-# Byte-limited copies: bounded even when hostile inputs are very large.
-dd if="$PUB" of="$T/key.pem" bs=1 count=8193 2>/dev/null || fail 4 'cannot read key'
-n=$(size "$T/key.pem") || fail 4 'cannot measure key'
-[ "$n" -gt 0 ] && [ "$n" -le 8192 ] || fail 5 'key size outside policy'
-dd if="$SIG" of="$T/input" bs=1 count=16385 2>/dev/null || fail 4 'cannot read signature'
-n=$(size "$T/input") || fail 4 'cannot measure signature'
-[ "$n" -gt 0 ] && [ "$n" -le 16384 ] || fail 2 'signature size outside policy'
-# Pin exact PEM bytes, then only use the checked private copy.
-openssl dgst -sha256 -binary -out "$T/keyhash" "$T/key.pem" || fail 4 'cannot hash key'
-expect_size "$T/keyhash" 32
-hexdump -v -e '1/1 "%02x\n"' "$T/keyhash" > "$T/keyhex" || fail 4 'cannot read key digest'
-actual=$(awk '{for(i=1;i<=NF;i++)printf "%s",$i}' "$T/keyhex") || fail 4 'cannot format key digest'
-[ "$actual" = "$PIN" ] || fail 5 'PEM SHA-256 pin mismatch'
-openssl rsa -pubin -in "$T/key.pem" -noout -text > "$T/keytext" 2>/dev/null || fail 5 'not a readable RSA public key'
-awk '/^(RSA )?Public-Key: \(4096 bit\)/ {n++} END{exit(n==1?0:1)}' "$T/keytext" || fail 5 'RSA key must be 4096 bits'
-NOW=$(date +%s) || fail 4 'cannot read clock'
-case "$NOW" in *[!0-9]*|'') fail 5 'invalid clock';; esac
-[ "${#NOW}" -le 10 ] && [ "$NOW" -ge 1577836800 ] || fail 5 'clock not plausible'
-hexdump -n 1 -v -e '1/1 "%u\n"' "$T/input" > "$T/first" || fail 4 'cannot inspect signature'
-first=$(awk '{print $1}' "$T/first") || fail 4 'cannot inspect signature'
-if [ "$first" = 45 ]; then
-    # Restricted armor grammar: exactly one block, optional printable headers,
-    # canonical base64, optional syntactically valid CRC (not a trust check).
-    awk '
-    {sub(/\r$/, ""); if ($0 ~ /[\r]/) {bad=1;next}}
-    NR==1 {if($0!="-----BEGIN PGP SIGNATURE-----")bad=1;next}
-    state==0 {if($0=="")state=1; else if($0 !~ /^[A-Za-z][A-Za-z0-9-]*: [ -~]*$/)bad=1;next}
-    state==1 || state==2 {
-      if($0=="-----END PGP SIGNATURE-----"){state=3;next}
-      if(state==2){bad=1;next}
-      if($0 ~ /^=[A-Za-z0-9+\/][A-Za-z0-9+\/][A-Za-z0-9+\/][A-Za-z0-9+\/]$/){state=2;next}
-      if($0 !~ /^[A-Za-z0-9+\/]+=?=?$/ || length($0)>76 || length($0)%4 || padded){bad=1;next}
-      if($0 ~ /=/)padded=1
-      printf "%s",$0; total+=length($0);next
+    fail() { code=$1; shift; printf 'pgpverify: %s\n' "$*" >&2; exit "$code"; }
+    FILE=$1 SIG=$2 T=$3
+    PIN="$RMERLIN_PGP_KEY_SHA256"
+    FP="$RMERLIN_PGP_FINGERPRINT"
+    case "$PIN" in *[!0-9a-f]*|'') fail 5 'invalid PEM pin (lowercase hex required)';; esac
+    case "$FP" in *[!0-9A-F]*|'') fail 5 'invalid signer fingerprint (uppercase hex required)';; esac
+    [ "${#PIN}" -eq 64 ] && [ "${#FP}" -eq 40 ] || fail 5 'invalid trust pin length'
+    for util in which awk hexdump dd wc cat mkdir rm openssl date; do
+        which "$util" >/dev/null 2>&1 || fail 6 "missing utility: $util"
+    done
+    for path in "$FILE" "$SIG"; do
+        [ -f "$path" ] && [ -r "$path" ] || fail 4 'input not a readable regular file'
+    done
+    size() { wc -c < "$1"; }
+    expect_size() {
+        actual=$(size "$1") || fail 4 'cannot measure intermediate'
+        [ "$actual" -eq "$2" ] || fail 4 'unexpected intermediate size'
     }
-    {if($0!="")bad=1}
-    END{if(bad || state!=3 || total==0)exit 1}
-    ' "$T/input" > "$T/b64" || fail 2 'invalid signature armor'
-    openssl base64 -d -A -in "$T/b64" -out "$T/packet" || fail 2 'base64 decoding failed'
-    openssl base64 -A -in "$T/packet" -out "$T/roundtrip" || fail 4 'base64 encoding failed'
-    # Both strings are bounded by input cap; no binary bytes in shell variables.
-    a=$(cat "$T/b64") || fail 4 'cannot read armor'
-    b=$(cat "$T/roundtrip") || fail 4 'cannot read encoded signature'
-    [ "$a" = "$b" ] || fail 2 'noncanonical base64'
-else
-    cat "$T/input" > "$T/packet" || fail 4 'cannot stage packet'
-fi
-n=$(size "$T/packet") || fail 4 'cannot measure packet'
-[ "$n" -gt 0 ] && [ "$n" -le 16384 ] || fail 2 'packet size outside policy'
-hexdump -v -e '1/1 "%u\n"' "$T/packet" > "$T/bytes" || fail 4 'cannot decode packet bytes'
-# Parser: strict single definite-length signature; every offset bounded.
-parsed=$(awk -v fp="$FP" -v now="$NOW" -v expected="$n" '
-function err(c,s){print "ERR",c,s;exit}
-function u16(i){return b[i]*256+b[i+1]}
-function u32(i){return ((b[i]*256+b[i+1])*256+b[i+2])*256+b[i+3]}
-function hex(i,len, j,s){s="";for(j=i;j<i+len;j++)s=s sprintf("%02X",b[j]);return s}
-function subpackets(start,end,hashed, i,x,l,h,t,crit,k,v){
-  i=start
-  while(i<end){
-    x=b[i++];if(x<192)l=x;else if(x<255){if(i>=end)err(2,"subpacket length");l=(x-192)*256+b[i++]+192}
-    else{if(end-i<4)err(2,"subpacket length");l=u32(i);i+=4}
-    if(l<1 || l>end-i)err(2,"subpacket bounds")
-    h=b[i];t=h%128;crit=(h>=128);k=i+1;v=l-1
-    if(t==2){if(!hashed || v!=4 || seen_time++)err(2,"creation time structure");created=u32(k)}
-    else if(t==3){if(!hashed || v!=4 || seen_exp++)err(2,"expiration structure");duration=u32(k)}
-    else if(t==33){if(v!=21 || b[k]!=4)err(3,"issuer fingerprint format");if(hex(k+1,20)!=fp)err(5,"issuer fingerprint mismatch");if(hashed){if(seen_fp++)err(2,"duplicate hashed issuer")}else if(seen_ufp++)err(2,"duplicate unhashed issuer")}
-    else if(t==16){if(v!=8)err(2,"issuer ID structure");if(hex(k,8)!=substr(fp,25,16))err(5,"issuer ID mismatch");if(hashed){if(seen_id++)err(2,"duplicate hashed issuer ID")}else if(seen_uid++)err(2,"duplicate unhashed issuer ID")}
-    else if(crit)err(3,"unsupported critical subpacket")
-    i+=l
-  }
-  if(i!=end)err(2,"subpacket region")
-}
-{for(i=1;i<=NF;i++)b[n++]=$i+0}
-END{
-  if(n!=expected || n<2)err(2,"short packet")
-  c=b[0];if(c<128)err(2,"packet header")
-  if(int(c/64)%2){tag=c%64;l=b[1];if(l<192){p=2;len=l}else if(l<224){if(n<3)err(2,"short header");p=3;len=(l-192)*256+b[2]+192}else if(l==255){if(n<6)err(2,"short header");p=6;len=u32(2)}else err(3,"partial packet length")}
-  else{tag=int(c/4)%16;lt=c%4;if(lt==0){p=2;len=b[1]}else if(lt==1){if(n<3)err(2,"short header");p=3;len=u16(1)}else if(lt==2){if(n<5)err(2,"short header");p=5;len=u32(1)}else err(3,"indeterminate packet length")}
-  if(tag!=2)err(3,"not a signature packet")
-  if(len!=n-p || len<10)err(2,"packet length mismatch")
-  if(b[p]!=4 || b[p+1]!=0 || (b[p+2]!=1 && b[p+2]!=3))err(3,"signature version/type/algorithm")
-  ha=b[p+3];if(ha!=8 && ha!=9 && ha!=10)err(3,"hash algorithm")
-  hl=u16(p+4);q=p+6+hl;if(q+2>n)err(2,"hashed region bounds")
-  ul=u16(q);r=q+2+ul;if(r+4>n)err(2,"unhashed region bounds")
-  subpackets(p+6,q,1);subpackets(q+2,r,0)
-  if(seen_time!=1 || seen_fp!=1)err(5,"required authenticated issuer/time missing")
-  if(created<1 || created>now+300)err(5,"signature creation time outside policy")
-  if(duration>0 && created+duration<=now)err(5,"signature expired")
-  bits=u16(r+2);ml=int((bits+7)/8);m=r+4
-  if(bits<1 || bits>4096 || ml!=n-m || b[m]==0)err(2,"RSA MPI length")
-  x=b[m];top=0;while(x>0){top++;x=int(x/2)}
-  if(bits!=(ml-1)*8+top)err(2,"noncanonical RSA MPI")
-  print "OK",p,6+hl,ha,m,ml,hex(r,2)
-}' "$T/bytes") || fail 4 'signature parser failed'
-set -- $parsed
-case ${1:-} in ERR) code=$2; shift 2; fail "$code" "$*";; OK) [ "$#" -eq 7 ] || fail 4 'parser result';; *) fail 4 'parser result';; esac
-HSTART=$2 N=$3 HALGO=$4 MSTART=$5 MLEN=$6 PREFIX=$7
-case "$HALGO" in 8) MD=sha256; DLEN=32;; 9) MD=sha384; DLEN=48;; 10) MD=sha512; DLEN=64;; *) fail 3 'unsupported hash';; esac
-dd if="$T/packet" of="$T/trailer" bs=1 skip="$HSTART" count="$N" 2>/dev/null || fail 4 'cannot extract hashed data'
-expect_size "$T/trailer" "$N"
-# N <= 16384, so high 16 bits are zero. POSIX printf octal escapes.
-hi=$(printf '%03o' "$((N / 256))") || fail 4 'trailer encoding'
-lo=$(printf '%03o' "$((N % 256))") || fail 4 'trailer encoding'
-printf "\004\377\000\000\\$hi\\$lo" >> "$T/trailer" || fail 4 'cannot write trailer'
-expect_size "$T/trailer" "$((N+6))"
-PAD=$((512-MLEN))
-: > "$T/rsasig" || fail 4 'cannot create RSA signature'
-if [ "$PAD" -gt 0 ]; then dd if=/dev/zero of="$T/rsasig" bs=1 count="$PAD" 2>/dev/null || fail 4 'RSA padding'; fi
-dd if="$T/packet" bs=1 skip="$MSTART" count="$MLEN" 2>/dev/null >> "$T/rsasig" || fail 4 'cannot extract RSA MPI'
-expect_size "$T/rsasig" 512
-# Stream once. Producer success marker is set only after BOTH cat operations
-# succeed, before it closes its pipe. Never rely on POSIX pipeline status alone.
-( cat < "$FILE" && cat < "$T/trailer" && printf 'complete\n' > "$T/producer.ok" ) |
-    openssl dgst -"$MD" -binary > "$T/digest" || fail 4 'hashing failed'
-[ -f "$T/producer.ok" ] || fail 4 'archive/trailer read failed'
-expect_size "$T/digest" "$DLEN"
-hexdump -n 2 -v -e '1/1 "%02x\n"' "$T/digest" > "$T/prefix" || fail 4 'cannot inspect digest'
-actual=$(awk '{for(i=1;i<=NF;i++)printf "%s",toupper($i)}' "$T/prefix") || fail 4 'cannot format digest'
-[ "$actual" = "$PREFIX" ] || fail 1 'digest prefix mismatch'
-# Input is the precomputed digest, NOT raw message. OpenSSL validates DigestInfo
-# and RSA PKCS#1 v1.5 padding. No custom RSA implementation.
-openssl pkeyutl -verify -pubin -inkey "$T/key.pem" -pkeyopt "digest:$MD" -pkeyopt rsa_padding_mode:pkcs1 -in "$T/digest" -sigfile "$T/rsasig" >/dev/null 2>&1 || fail 1 'RSA verification rejected or unavailable'
-printf 'Good signature (%s; signer %s)\n' "$MD" "$FP"
-exit 0
-MERLINAU_EMBEDDED_VERIFIER_011
-    hash="$(openssl dgst -sha256 "$bundle/pgpverify.sh")" || exit 4
-    [ "${hash##* }" = "$PGP_VERIFIER_SHA256" ] || exit 5
-    printf '%s\n' "$RMERLIN_PGP_PUBLIC_KEY" > "$bundle/key.pem" || exit 4
-    sh "$bundle/pgpverify.sh" "$bundle/key.pem" "$1" "$2" "$RMERLIN_PGP_KEY_SHA256" "$RMERLIN_PGP_FINGERPRINT"
+    # Stage the embedded key and bound the signature size. #
+    printf '%s\n' "$RMERLIN_PGP_PUBLIC_KEY" > "$T/key.pem" || fail 4 'cannot write key'
+    n=$(size "$T/key.pem") || fail 4 'cannot measure key'
+    [ "$n" -gt 0 ] && [ "$n" -le 8192 ] || fail 5 'key size outside policy'
+    dd if="$SIG" of="$T/input" bs=1 count=16385 2>/dev/null || fail 4 'cannot read signature'
+    n=$(size "$T/input") || fail 4 'cannot measure signature'
+    [ "$n" -gt 0 ] && [ "$n" -le 16384 ] || fail 2 'signature size outside policy'
+    # Verify the public key pin. #
+    openssl dgst -sha256 -binary -out "$T/keyhash" "$T/key.pem" || fail 4 'cannot hash key'
+    expect_size "$T/keyhash" 32
+    hexdump -v -e '1/1 "%02x\n"' "$T/keyhash" > "$T/keyhex" || fail 4 'cannot read key digest'
+    actual=$(awk '{for(i=1;i<=NF;i++)printf "%s",$i}' "$T/keyhex") || fail 4 'cannot format key digest'
+    [ "$actual" = "$PIN" ] || fail 5 'PEM SHA-256 pin mismatch'
+    openssl rsa -pubin -in "$T/key.pem" -noout -text > "$T/keytext" 2>/dev/null || fail 5 'not a readable RSA public key'
+    awk '/^(RSA )?Public-Key: \(4096 bit\)/ {n++} END{exit(n==1?0:1)}' "$T/keytext" || fail 5 'RSA key must be 4096 bits'
+    NOW=$(date +%s) || fail 4 'cannot read clock'
+    case "$NOW" in *[!0-9]*|'') fail 5 'invalid clock';; esac
+    [ "${#NOW}" -le 10 ] && [ "$NOW" -ge 1577836800 ] || fail 5 'clock not plausible'
+    hexdump -n 1 -v -e '1/1 "%u\n"' "$T/input" > "$T/first" || fail 4 'cannot inspect signature'
+    first=$(awk '{print $1}' "$T/first") || fail 4 'cannot inspect signature'
+    if [ "$first" = 45 ]; then
+        # Validate ASCII armor and canonical Base64. #
+        awk '
+        {sub(/\r$/, ""); if ($0 ~ /[\r]/) {bad=1;next}}
+        NR==1 {if($0!="-----BEGIN PGP SIGNATURE-----")bad=1;next}
+        state==0 {if($0=="")state=1; else if($0 !~ /^[A-Za-z][A-Za-z0-9-]*: [ -~]*$/)bad=1;next}
+        state==1 || state==2 {
+          if($0=="-----END PGP SIGNATURE-----"){state=3;next}
+          if(state==2){bad=1;next}
+          if($0 ~ /^=[A-Za-z0-9+\/][A-Za-z0-9+\/][A-Za-z0-9+\/][A-Za-z0-9+\/]$/){state=2;next}
+          if($0 !~ /^[A-Za-z0-9+\/]+=?=?$/ || length($0)>76 || length($0)%4 || padded){bad=1;next}
+          if($0 ~ /=/)padded=1
+          printf "%s",$0; total+=length($0);next
+        }
+        {if($0!="")bad=1}
+        END{if(bad || state!=3 || total==0)exit 1}
+        ' "$T/input" > "$T/b64" || fail 2 'invalid signature armor'
+        openssl base64 -d -A -in "$T/b64" -out "$T/packet" || fail 2 'base64 decoding failed'
+        openssl base64 -A -in "$T/packet" -out "$T/roundtrip" || fail 4 'base64 encoding failed'
+
+        a=$(cat "$T/b64") || fail 4 'cannot read armor'
+        b=$(cat "$T/roundtrip") || fail 4 'cannot read encoded signature'
+        [ "$a" = "$b" ] || fail 2 'noncanonical base64'
+    else
+        cat "$T/input" > "$T/packet" || fail 4 'cannot stage packet'
+    fi
+    n=$(size "$T/packet") || fail 4 'cannot measure packet'
+    [ "$n" -gt 0 ] && [ "$n" -le 16384 ] || fail 2 'packet size outside policy'
+    hexdump -v -e '1/1 "%u\n"' "$T/packet" > "$T/bytes" || fail 4 'cannot decode packet bytes'
+    # Parse one bounded OpenPGP v4 signature packet. #
+    parsed=$(awk -v fp="$FP" -v now="$NOW" -v expected="$n" '
+    function err(c,s){print "ERR",c,s;exit}
+    function u16(i){return b[i]*256+b[i+1]}
+    function u32(i){return ((b[i]*256+b[i+1])*256+b[i+2])*256+b[i+3]}
+    function hex(i,len, j,s){s="";for(j=i;j<i+len;j++)s=s sprintf("%02X",b[j]);return s}
+    function subpackets(start,end,hashed, i,x,l,h,t,crit,k,v){
+      i=start
+      while(i<end){
+        x=b[i++];if(x<192)l=x;else if(x<255){if(i>=end)err(2,"subpacket length");l=(x-192)*256+b[i++]+192}
+        else{if(end-i<4)err(2,"subpacket length");l=u32(i);i+=4}
+        if(l<1 || l>end-i)err(2,"subpacket bounds")
+        h=b[i];t=h%128;crit=(h>=128);k=i+1;v=l-1
+        if(t==2){if(!hashed || v!=4 || seen_time++)err(2,"creation time structure");created=u32(k)}
+        else if(t==3){if(!hashed || v!=4 || seen_exp++)err(2,"expiration structure");duration=u32(k)}
+        else if(t==33){if(v!=21 || b[k]!=4)err(3,"issuer fingerprint format");if(hex(k+1,20)!=fp)err(5,"issuer fingerprint mismatch");if(hashed){if(seen_fp++)err(2,"duplicate hashed issuer")}else if(seen_ufp++)err(2,"duplicate unhashed issuer")}
+        else if(t==16){if(v!=8)err(2,"issuer ID structure");if(hex(k,8)!=substr(fp,25,16))err(5,"issuer ID mismatch");if(hashed){if(seen_id++)err(2,"duplicate hashed issuer ID")}else if(seen_uid++)err(2,"duplicate unhashed issuer ID")}
+        else if(crit)err(3,"unsupported critical subpacket")
+        i+=l
+      }
+      if(i!=end)err(2,"subpacket region")
+    }
+    {for(i=1;i<=NF;i++)b[n++]=$i+0}
+    END{
+      if(n!=expected || n<2)err(2,"short packet")
+      c=b[0];if(c<128)err(2,"packet header")
+      if(int(c/64)%2){tag=c%64;l=b[1];if(l<192){p=2;len=l}else if(l<224){if(n<3)err(2,"short header");p=3;len=(l-192)*256+b[2]+192}else if(l==255){if(n<6)err(2,"short header");p=6;len=u32(2)}else err(3,"partial packet length")}
+      else{tag=int(c/4)%16;lt=c%4;if(lt==0){p=2;len=b[1]}else if(lt==1){if(n<3)err(2,"short header");p=3;len=u16(1)}else if(lt==2){if(n<5)err(2,"short header");p=5;len=u32(1)}else err(3,"indeterminate packet length")}
+      if(tag!=2)err(3,"not a signature packet")
+      if(len!=n-p || len<10)err(2,"packet length mismatch")
+      if(b[p]!=4 || b[p+1]!=0 || (b[p+2]!=1 && b[p+2]!=3))err(3,"signature version/type/algorithm")
+      ha=b[p+3];if(ha!=8 && ha!=9 && ha!=10)err(3,"hash algorithm")
+      hl=u16(p+4);q=p+6+hl;if(q+2>n)err(2,"hashed region bounds")
+      ul=u16(q);r=q+2+ul;if(r+4>n)err(2,"unhashed region bounds")
+      subpackets(p+6,q,1);subpackets(q+2,r,0)
+      if(seen_time!=1 || seen_fp!=1)err(5,"required authenticated issuer/time missing")
+      if(created<1 || created>now+300)err(5,"signature creation time outside policy")
+      if(duration>0 && created+duration<=now)err(5,"signature expired")
+      bits=u16(r+2);ml=int((bits+7)/8);m=r+4
+      if(bits<1 || bits>4096 || ml!=n-m || b[m]==0)err(2,"RSA MPI length")
+      x=b[m];top=0;while(x>0){top++;x=int(x/2)}
+      if(bits!=(ml-1)*8+top)err(2,"noncanonical RSA MPI")
+      print "OK",p,6+hl,ha,m,ml,hex(r,2)
+    }' "$T/bytes") || fail 4 'signature parser failed'
+    set -- $parsed
+    case ${1:-} in ERR) code=$2; shift 2; fail "$code" "$*";; OK) [ "$#" -eq 7 ] || fail 4 'parser result';; *) fail 4 'parser result';; esac
+    HSTART=$2 N=$3 HALGO=$4 MSTART=$5 MLEN=$6 PREFIX=$7
+    case "$HALGO" in 8) MD=sha256; DLEN=32;; 9) MD=sha384; DLEN=48;; 10) MD=sha512; DLEN=64;; *) fail 3 'unsupported hash';; esac
+    dd if="$T/packet" of="$T/trailer" bs=1 skip="$HSTART" count="$N" 2>/dev/null || fail 4 'cannot extract hashed data'
+    expect_size "$T/trailer" "$N"
+    # Append the OpenPGP v4 hash trailer. #
+    hi=$(printf '%03o' "$((N / 256))") || fail 4 'trailer encoding'
+    lo=$(printf '%03o' "$((N % 256))") || fail 4 'trailer encoding'
+    printf "\004\377\000\000\\$hi\\$lo" >> "$T/trailer" || fail 4 'cannot write trailer'
+    expect_size "$T/trailer" "$((N+6))"
+    PAD=$((512-MLEN))
+    : > "$T/rsasig" || fail 4 'cannot create RSA signature'
+    if [ "$PAD" -gt 0 ]; then dd if=/dev/zero of="$T/rsasig" bs=1 count="$PAD" 2>/dev/null || fail 4 'RSA padding'; fi
+    dd if="$T/packet" bs=1 skip="$MSTART" count="$MLEN" 2>/dev/null >> "$T/rsasig" || fail 4 'cannot extract RSA MPI'
+    expect_size "$T/rsasig" 512
+    # Hash the archive and trailer; check both input reads completed. #
+    ( cat < "$FILE" && cat < "$T/trailer" && printf 'complete\n' > "$T/producer.ok" ) |
+        openssl dgst -"$MD" -binary > "$T/digest" || fail 4 'hashing failed'
+    [ -f "$T/producer.ok" ] || fail 4 'archive/trailer read failed'
+    expect_size "$T/digest" "$DLEN"
+    hexdump -n 2 -v -e '1/1 "%02x\n"' "$T/digest" > "$T/prefix" || fail 4 'cannot inspect digest'
+    actual=$(awk '{for(i=1;i<=NF;i++)printf "%s",toupper($i)}' "$T/prefix") || fail 4 'cannot format digest'
+    [ "$actual" = "$PREFIX" ] || fail 1 'digest prefix mismatch'
+    # Verify the precomputed digest with RSA PKCS#1 v1.5. #
+    openssl pkeyutl -verify -pubin -inkey "$T/key.pem" -pkeyopt "digest:$MD" -pkeyopt rsa_padding_mode:pkcs1 -in "$T/digest" -sigfile "$T/rsasig" >/dev/null 2>&1 || fail 1 'RSA verification rejected or unavailable'
+    printf 'Good signature (%s; signer %s)\n' "$MD" "$FP"
+    exit 0
 )
 
 ##----------------------------------------##
