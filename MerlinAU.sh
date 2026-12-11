@@ -6926,10 +6926,12 @@ _PGP_AuthenticateArchive_()
         _PGP_Fail_ 'F/W Update ZIP file NOT found or invalid'
         return 1
     fi
+    if ! pgpWorkDir="$(_PGP_PrivateDir_)"
+    then _PGP_Fail_ 'Unable to create the PGP temporary directory' ; return 1 ; fi
+
+    rc=0
     (
-        pgpWorkDir="$(_PGP_PrivateDir_)" || { _PGP_Fail_ 'Unable to create the PGP temporary directory' ; exit 1 ; }
-        trap 'rm -rf -- "$pgpWorkDir"' 0
-        trap 'exit 1' HUP INT QUIT TERM
+        trap 'rm -rf -- "$pgpWorkDir"; exit 1' HUP INT QUIT TERM
         state="$(_PGP_FetchSidecar_ "$pgpWorkDir")" || state=error
         if ! decision="$(_PGP_GetDecision_ "$release_version" "$state")"
         then
@@ -6938,7 +6940,7 @@ _PGP_AuthenticateArchive_()
                 error) _PGP_Fail_ 'Unable to retrieve or confirm the PGP signature file' ;;
                 *) _PGP_Fail_ 'PGP signature verification not permitted for this F/W Update' ;;
             esac
-            return 1
+            exit 1
         fi
 
         case "$decision" in
@@ -6955,7 +6957,7 @@ _PGP_AuthenticateArchive_()
                         5) _PGP_Fail_ 'Invalid PGP signing key or router date/time' ;;
                         *) _PGP_Fail_ 'Unexpected PGP signature verification error' ;;
                     esac
-                    return 1
+                    exit 1
                 fi
                 ;;
             CHECK_INDEPENDENT_SHA256)
@@ -6964,12 +6966,14 @@ _PGP_AuthenticateArchive_()
                 ;;
             *)
                 _PGP_Fail_ 'Unable to determine the PGP signature verification requirements'
-                return 1
+                exit 1
                 ;;
         esac
         exit 0
-    )
-    rc=$?
+    ) || rc=$?
+    if ! rm -rf -- "$pgpWorkDir"
+    then _PGP_Fail_ 'Unable to remove the PGP temporary directory' ; return 1 ; fi
+
     case "$rc" in
         0) pgpArchiveVerified=true ;;
         10) pgpArchiveVerified=true ; pgpLegacyUnsigned=true ;;
@@ -6979,83 +6983,87 @@ _PGP_AuthenticateArchive_()
 }
 
 _UnzipUnsignedMerlin_()
-(
-    local workDir  archiveStem="${release_link##*/}"  name  size  actual
-    archiveStem="${archiveStem%.zip}"
-    workDir="$(_PGP_PrivateDir_)" || exit 1
-    trap 'rm -rf -- "$workDir"' 0
-    trap 'exit 1' HUP INT QUIT TERM
-    local list="$workDir/members.list"  selected="$workDir/members.safe"
-
+{
+    local workDir  rc=0
+    workDir="$(_PGP_PrivateDir_)" || return 1
     (
-        PATH=/bin:/usr/bin:/sbin:/usr/sbin
-        export PATH
-        ulimit -f 64 || exit 1
-        LC_ALL=C unzip -l "$FW_ZIP_FPATH" > "$list"
-    ) || return 1
-    [ -f "$list" ] && [ ! -L "$list" ] || return 1
+        trap 'rm -rf -- "$workDir"; exit 1' HUP INT QUIT TERM
+        local archiveStem="${release_link##*/}"  name  size  actual
+        archiveStem="${archiveStem%.zip}"
+        local list="$workDir/members.list"  selected="$workDir/members.safe"
 
-    # Accept only bounded, flat archive entries for the selected release. #
-    LC_ALL=C awk -v stem="$archiveStem" '
-        /^Archive: / && !header {header = 1; next}
-        /^[[:space:]]*Length[[:space:]]+Date[[:space:]]+Time[[:space:]]+Name[[:space:]]*$/ && header && !columns {columns = 1; next}
-        /^[[:space:]-]+$/ && columns && !rows {rows = 1; next}
-        /^[[:space:]-]+$/ && rows && !footer {footer = 1; next}
-        rows && !footer {
-            if (NF != 4 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9-]+$/ ||
-                $3 !~ /^[0-9:]+$/ || $4 !~ /^[A-Za-z0-9_.-]+$/ || seen[$4]++ || ++count > 16) {
-                bad = 1
-                next
-            }
-            n = $4
-            sz = $1 + 0
-            total += sz
-            if (n ~ /^README[A-Za-z0-9_.-]*$/) {
-                if (sz > 4194304) bad = 1
-                next
-            }
-            if (n == "sha256sum.sha256" || n ~ /^Changelog-(NG|386|3006)[.]txt$/) {
-                if (sz < 1 || sz > 4194304) bad = 1
-            }
-            else if ((index(n, stem "_") == 1 || n == stem ".w" || n == stem ".pkgtb") && n ~ /[.](w|pkgtb)$/) {
-                if (sz < 1 || sz > 536870912 || ++images > 2) bad = 1
-            }
-            else {
-                bad = 1
-                next
-            }
-            printf "%s %.0f\n", n, sz
-            next
-        }
-        footer && !summary {
-            if (NF != 3 || $1 + 0 != total || $2 + 0 != count || $3 !~ /^files?$/) bad = 1
-            summary = 1
-            next
-        }
-        {bad = 1}
-        END {
-            if (bad || !header || !columns || !footer || !summary || images < 1 || total > 1073741824) exit 1
-        }
-    ' "$list" > "$selected" || return 1
-    [ -f "$selected" ] && [ ! -L "$selected" ] || return 1
-
-    # Extract into our own files, never archive-specified paths. #
-    while read -r name size
-    do
-        [ ! -e "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || return 1
         (
             PATH=/bin:/usr/bin:/sbin:/usr/sbin
             export PATH
-            umask 077
-            ulimit -f "$((size / 512 + 2))" || exit 1
-            unzip -p "$FW_ZIP_FPATH" "$name" > "$FW_BIN_DIR/$name"
-        ) || return 1
-        actual="$(wc -c < "$FW_BIN_DIR/$name")" || return 1
-        [ "$actual" -eq "$size" ] && [ -f "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || return 1
-    done < "$selected"
+            ulimit -f 64 || exit 1
+            LC_ALL=C unzip -l "$FW_ZIP_FPATH" > "$list"
+        ) || exit 1
+        [ -f "$list" ] && [ ! -L "$list" ] || exit 1
 
-    exit 0
-)
+        # Accept only bounded, flat archive entries for the selected release. #
+        LC_ALL=C awk -v stem="$archiveStem" '
+            /^Archive: / && !header {header = 1; next}
+            /^[[:space:]]*Length[[:space:]]+Date[[:space:]]+Time[[:space:]]+Name[[:space:]]*$/ && header && !columns {columns = 1; next}
+            /^[[:space:]-]+$/ && columns && !rows {rows = 1; next}
+            /^[[:space:]-]+$/ && rows && !footer {footer = 1; next}
+            rows && !footer {
+                if (NF != 4 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9-]+$/ ||
+                    $3 !~ /^[0-9:]+$/ || $4 !~ /^[A-Za-z0-9_.-]+$/ || seen[$4]++ || ++count > 16) {
+                    bad = 1
+                    next
+                }
+                n = $4
+                sz = $1 + 0
+                total += sz
+                if (n ~ /^README[A-Za-z0-9_.-]*$/) {
+                    if (sz > 4194304) bad = 1
+                    next
+                }
+                if (n == "sha256sum.sha256" || n ~ /^Changelog-(NG|386|3006)[.]txt$/) {
+                    if (sz < 1 || sz > 4194304) bad = 1
+                }
+                else if ((index(n, stem "_") == 1 || n == stem ".w" || n == stem ".pkgtb") && n ~ /[.](w|pkgtb)$/) {
+                    if (sz < 1 || sz > 536870912 || ++images > 2) bad = 1
+                }
+                else {
+                    bad = 1
+                    next
+                }
+                printf "%s %.0f\n", n, sz
+                next
+            }
+            footer && !summary {
+                if (NF != 3 || $1 + 0 != total || $2 + 0 != count || $3 !~ /^files?$/) bad = 1
+                summary = 1
+                next
+            }
+            {bad = 1}
+            END {
+                if (bad || !header || !columns || !footer || !summary || images < 1 || total > 1073741824) exit 1
+            }
+        ' "$list" > "$selected" || exit 1
+        [ -f "$selected" ] && [ ! -L "$selected" ] || exit 1
+
+        # Extract into our own files, never archive-specified paths. #
+        while read -r name size
+        do
+            [ ! -e "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || exit 1
+            (
+                PATH=/bin:/usr/bin:/sbin:/usr/sbin
+                export PATH
+                umask 077
+                ulimit -f "$((size / 512 + 2))" || exit 1
+                unzip -p "$FW_ZIP_FPATH" "$name" > "$FW_BIN_DIR/$name"
+            ) || exit 1
+            actual="$(wc -c < "$FW_BIN_DIR/$name")" || exit 1
+            [ "$actual" -eq "$size" ] && [ -f "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || exit 1
+        done < "$selected"
+
+        exit 0
+    ) || rc=$?
+    rm -rf -- "$workDir" || return 1
+    return "$rc"
+}
 
 ##---------------------------------------##
 ## Added by ExtremeFiretop [2026-Dec-09] ##
