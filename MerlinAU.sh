@@ -101,7 +101,7 @@ scriptUpdateNotify=0
 # For router model check #
 routerModelCheckFailed=false
 offlineUpdateTrigger=false
-pgpManualConfirmed=false
+
 
 # To support automatic script updates from AMTM #
 doScriptUpdateFromAMTM=true
@@ -764,8 +764,6 @@ _HandleTerminationSignal_()
            # temporary NVRAM state/guard and let the reboot restore runtime
            # services and addon cron state cleanly.
            _ClearFWUpdateGuard_
-           if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]
-           then _PGP_Cleanup_ ; fi
            _ReleaseLock_
            _ReleaseMutexFLock_ checkLockOK
            sync
@@ -797,8 +795,6 @@ _DoExit_()
    local exitCode=0
    [ $# -gt 0 ] && [ -n "$1" ] && exitCode="$1"
    _RestoreLowMemoryState_
-   if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]
-   then _PGP_Cleanup_ ; fi
    _ReleaseLock_
    _ReleaseMutexFLock_ checkLockOK
    _IgnoreKeypresses_ OFF
@@ -5200,8 +5196,6 @@ check_memory_and_prompt_reboot()
                         # firmware commits pending NVRAM changes on shutdown. #
                         _RestoreAsusTrendMicroNVRAMState_
                         Say "Rebooting router..."
-                        if [ -n "${pgpZipStage:-}${pgpBinStage:-}" ]
-                        then _PGP_Cleanup_ ; fi
                         _ReleaseLock_
                         /sbin/service reboot
                         exit 1  # Although the reboot command should end the script, it's good practice to exit after.
@@ -6536,10 +6530,16 @@ _GetLatestFWUpdateVersionFromNode_()
 _GetLatestFWUpdateVersionFromWebsite_()
 {
     local theURL="$1"
-    local releaseHTML  latest  linkStr  versionStr
+    local releaseHTML  latest  linkStr  versionStr  releaseHrefs  releaseStatus
     local releaseDir="${theURL%/}/"
 
-    if ! releaseHTML="$(curl -fLs --retry 4 --retry-delay 5 "$theURL")"
+    if ! releaseHTML="$(curl -q -fLs --proto '=https' --proto-redir '=https' \
+         --retry 4 --retry-delay 5 -w '\n%{http_code} %{url_effective}' "$theURL")"
+    then echo "**ERROR** **NO_URL**" ; return 1
+    fi
+    releaseStatus="${releaseHTML##*
+}"
+    if [ "$releaseStatus" != "200 $theURL" ]
     then echo "**ERROR** **NO_URL**" ; return 1
     fi
 
@@ -6549,14 +6549,15 @@ _GetLatestFWUpdateVersionFromWebsite_()
     # suffix, then return the same bare archive URL used by the downloader.
     # Feed the HTML via stdin, not an argv element: large release listings
     # can exceed the native shell/executable's per-argument size limit.
-    latest="$(grep -oE '(^|[[:space:]])href="[^"]*"' <<EOF | \
-        sed 's/^[[:space:]]*href="//; s/"$//' | \
-        LC_ALL=C awk -v dir="$releaseDir" -v model="$PRODUCT_ID" '
+    releaseHrefs="$(grep -oE '(^|[[:space:]])href="[^"]*"' <<EOF | \
+        sed 's/^[[:space:]]*href="//; s/"$//; s/[?#].*//; s@/download$@@; s@^/projects/@https://sourceforge.net/projects/@'
+$releaseHTML
+EOF
+    )"
+    unset releaseHTML
+    latest="$(LC_ALL=C awk -v dir="$releaseDir" -v model="$PRODUCT_ID" '
         {
             url = $0
-            sub(/[?#].*$/, "", url)
-            sub(/\/download$/, "", url)
-            if (url ~ /^\/projects\//) url = "https://sourceforge.net" url
             if (index(url, dir) != 1) next
             name = substr(url, length(dir) + 1)
             prefix = model "_"
@@ -6568,11 +6569,10 @@ _GetLatestFWUpdateVersionFromWebsite_()
             split(ver, v, /[_.]/)
             # Rank from the filename, not the URL or model identifier.
             printf "%d.%d.%d.%d %s %s\n", v[1], v[2], v[3], v[4], ver, url
-        }' | LC_ALL=C sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -n 1
-$releaseHTML
+        }' <<EOF | LC_ALL=C sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -n 1
+$releaseHrefs
 EOF
     )"
-    unset releaseHTML
 
     if [ -z "$latest" ]
     then echo "**ERROR** **NO_URL**" ; return 1
@@ -6592,6 +6592,13 @@ EOF
 
     echo "$versionStr"
     echo "$linkStr"
+    if [ "${2:-}" = "pgp" ]
+    then
+        if printf '%s\n' "$releaseHrefs" | grep -Fxq -- "$linkStr.asc"
+        then echo present
+        else echo absent
+        fi
+    fi
     return 0
 }
 
@@ -6796,100 +6803,26 @@ _DownloadForGnuton_()
 ##---------------------------------------##
 ## Added by ExtremeFiretop [2026-Dec-09] ##
 ##---------------------------------------##
-_PGP_PathPermissions_()
-(
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin
-    export PATH
-    local info  mode  owner
-
-    info="$(LC_ALL=C ls -ldn -- "$1" 2>/dev/null | awk 'NR == 1 {print substr($1,1,10), $3}')"
-    mode="${info%% *}"
-    owner="${info##* }"
-    [ "$owner" = 0 ] || exit 1
-
-    case "$2:$mode" in
-        dir:d?????????|file:-?????????) ;;
-        *) exit 1 ;;
-    esac
-    case "$mode" in
-        ?????w????|????????w?) exit 1 ;;
-    esac
-    exit 0
-)
-
-_PGP_CanonicalDir_()
-(
-    CDPATH= cd -P -- "$1" && pwd -P
-)
-
 _PGP_PrivateDir_()
 (
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin
-    export PATH
     umask 077
-    local parent  d  i=0
-
-    parent="$(_PGP_CanonicalDir_ "$1")" || exit 1
+    local dir  i=0
     while [ "$i" -lt 32 ]
     do
-        d="${parent%/}/.merlinau-pgp12.$$.$i"
-        if mkdir "$d" 2>/dev/null
-        then
-            if _PGP_PathPermissions_ "$d" dir
-            then
-                printf '%s\n' "$d"
-                exit 0
-            fi
-            rmdir "$d" || printf 'PGP: cannot remove rejected staging directory [%s]\n' "$d" >&2
-            exit 1
+        dir="/tmp/merlinau-pgp.$$.$i"
+        if mkdir "$dir" 2>/dev/null
+        then printf '%s\n' "$dir" ; exit 0
         fi
         i=$((i+1))
     done
     exit 1
 )
 
-_PGP_RemoveStage_()
-{
-    local parent="${1%/*}"  name="${1##*/}"
-
-    printf '%s\n' "$name" | grep -Eq '^\.merlinau-pgp12\.[1-9][0-9]{0,9}\.([0-9]|[12][0-9]|3[01])$' || return 1
-    [ ! -L "$1" ] || return 1
-    [ -e "$1" ] || return 0
-    [ "$(_PGP_CanonicalDir_ "$parent")" = "$parent" ] || return 1
-    _PGP_PathPermissions_ "$1" dir >/dev/null || return 1
-    rm -rf -- "$1" && [ ! -e "$1" ] && [ ! -L "$1" ]
-}
-
-_PGP_ClearAbandonedStages_()
-{
-    [ "${fwupMutexFLock_OK:-false}" = true ] || return 1
-    local parent  dir  name  pid
-    parent="$(_PGP_CanonicalDir_ "$1")" || return 1
-
-    for dir in "${parent%/}"/.merlinau-pgp12.*
-    do
-        [ -d "$dir" ] && [ ! -L "$dir" ] || continue
-        name="${dir##*/}"
-        printf '%s\n' "$name" | grep -Eq '^\.merlinau-pgp12\.[1-9][0-9]{0,9}\.([0-9]|[12][0-9]|3[01])$' || continue
-        pid="${name#.merlinau-pgp12.}"
-        pid="${pid%.*}"
-        # Keep live or reused PIDs even while holding the update lock. #
-        kill -0 "$pid" 2>/dev/null && continue
-        if ! _PGP_RemoveStage_ "$dir"
-        then
-            Say "${REDct}**ERROR**${NOct}: Unable to remove abandoned PGP staging directory [$dir]."
-            return 1
-        fi
-    done
-    return 0
-}
-
 _PGP_SHA256_()
 (
     PATH=/bin:/usr/bin:/sbin:/usr/sbin
     export PATH
     [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || exit 1
-    _PGP_PathPermissions_ "$1" file >/dev/null || exit 1
 
     out="$(openssl dgst -sha256 "$1")" || exit 1
     digest="${out##* }"
@@ -6899,30 +6832,6 @@ _PGP_SHA256_()
     esac
     printf '%s\n' "$digest"
 )
-
-_PGP_Cleanup_()
-{
-    local result=0
-    if [ -n "${pgpZipStage:-}" ]
-    then
-        if _PGP_RemoveStage_ "$pgpZipStage"
-        then pgpZipStage=""
-        else
-            Say "${REDct}**ERROR**${NOct}: Unable to remove PGP ZIP staging directory [$pgpZipStage]."
-            result=1
-        fi
-    fi
-    if [ -n "${pgpBinStage:-}" ]
-    then
-        if cd / && _PGP_RemoveStage_ "$pgpBinStage"
-        then pgpBinStage=""
-        else
-            Say "${REDct}**ERROR**${NOct}: Unable to remove PGP image staging directory [$pgpBinStage]."
-            result=1
-        fi
-    fi
-    return "$result"
-}
 
 _PGP_Fail_()
 {
@@ -6937,15 +6846,15 @@ _PGP_ReleaseIdentity_()
         "$FW_SFURL_RELEASE""$PRODUCT_ID"_*.zip) ;;
         *) return 1 ;;
     esac
-    pgpArchiveName="${release_link##*/}"
-    pgpArchiveStem="${pgpArchiveName%.zip}"
-    local versionPart="${pgpArchiveStem#"${PRODUCT_ID}_"}"  normalized
+    local archiveName="${release_link##*/}"  archiveStem  versionPart  normalized
+    archiveStem="${archiveName%.zip}"
+    versionPart="${archiveStem#"${PRODUCT_ID}_"}"
 
     case "$versionPart" in
         *[!A-Za-z0-9_.-]*) return 1 ;;
     esac
     printf '%s\n' "$versionPart" | LC_ALL=C grep -Eq '^[0-9]+[_.][0-9]+[_.][0-9]+([_.][0-9]+)?([-][A-Za-z0-9]+)*$' || return 1
-    [ "$release_link" = "${FW_SFURL_RELEASE}${pgpArchiveName}" ] || return 1
+    [ "$release_link" = "${FW_SFURL_RELEASE}${archiveName}" ] || return 1
     normalized="$(printf '%s\n' "$versionPart" | tr '_' '.')" || return 1
     case "$normalized" in
         386.*) normalized="3004.$normalized" ;;
@@ -6953,46 +6862,13 @@ _PGP_ReleaseIdentity_()
     [ "$normalized" = "$release_version" ]
 }
 
-_PGP_ConfirmLegacyAbsence_()
-(
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin
-    export PATH
-    listing="$pgpZipStage/release-list.html"
-    meta="$( (
-        ulimit -f 16384 || exit 1
-        curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 --retry-delay 5 \
-            --connect-timeout 30 --max-time 60 --max-filesize 8388608 \
-            -o "$listing" -w '%{http_code} %{url_effective}' "$FW_SFURL_RELEASE"
-    ) )" || exit 1
-
-    [ "$meta" = "200 $FW_SFURL_RELEASE" ] || exit 1
-    [ -f "$listing" ] && [ ! -L "$listing" ] && [ -s "$listing" ] || exit 1
-    [ "$(wc -c < "$listing")" -le 8388608 ] || exit 1
-    grep -oE '(^|[[:space:]])href="[^"]*"' "$listing" > "$pgpZipStage/release-hrefs" || exit 1
-    [ -f "$pgpZipStage/release-hrefs" ] && [ ! -L "$pgpZipStage/release-hrefs" ] || exit 1
-
-    # Confirm the ZIP exists in the official listing without a sidecar. #
-    LC_ALL=C awk -v zip="$release_link" '
-        {
-            u = $0
-            sub(/^[[:space:]]*href="/, "", u)
-            sub(/"$/, "", u)
-            sub(/[?#].*$/, "", u)
-            sub(/\/download$/, "", u)
-            if (u ~ /^\/projects\//) u = "https://sourceforge.net" u
-            if (u == zip) found = 1
-            if (u == zip ".asc") side = 1
-        }
-        END {exit !(found && !side)}' "$pgpZipStage/release-hrefs"
-)
-
 _PGP_FetchSidecar_()
 (
     PATH=/bin:/usr/bin:/sbin:/usr/sbin
     export PATH
     umask 077
-    side="$pgpZipStage/firmware.asc"
-    err="$pgpZipStage/firmware.asc.err"
+    side="$1/firmware.asc"
+    err="$1/firmware.asc.err"
     url="$release_link.asc/download"
 
     # Bound disk use even on older curl builds. #
@@ -7016,7 +6892,7 @@ _PGP_FetchSidecar_()
         # Older curl may return 63 for a large 404 error page. #
         "22:404 $url"|"22:404 $release_link.asc"|"63:404 $url"|"63:404 $release_link.asc")
             rm -f "$side" || exit 1
-            if ! _PGP_ConfirmLegacyAbsence_
+            if [ "$releaseSignature" != absent ]
             then
                 cat "$err" >&2
                 exit 1
@@ -7040,94 +6916,77 @@ _PGP_FetchSidecar_()
     esac
 )
 
-_PGP_StageOnline_()
-{
-    if ! _PGP_ReleaseIdentity_
-    then
-        _PGP_Fail_ 'Unable to verify the F/W release URL'
-        return 1
-    fi
-    pgpOriginalZip="$FW_ZIP_FPATH"
-
-    if ! _PGP_ClearAbandonedStages_ "$FW_ZIP_DIR" || \
-       ! _PGP_ClearAbandonedStages_ "$FW_BIN_DIR"
-    then
-        _PGP_Fail_ 'Unable to prepare the F/W Update directory'
-        return 1
-    fi
-
-    if ! pgpZipStage="$(_PGP_PrivateDir_ "$FW_ZIP_DIR")"
-    then
-        _PGP_Fail_ 'Unable to create the F/W Update ZIP directory'
-        return 1
-    fi
-    if ! pgpBinStage="$(_PGP_PrivateDir_ "$FW_BIN_DIR")"
-    then
-        _PGP_Fail_ 'Unable to create the firmware image directory'
-        return 1
-    fi
-    pgpOriginalZip="${pgpZipStage%/*}/${pgpOriginalZip##*/}"
-    FW_ZIP_FPATH="$pgpZipStage/$pgpArchiveName"
-    FW_BIN_DIR="$pgpBinStage"
-    return 0
-}
-
 _PGP_AuthenticateArchive_()
 {
-    local state  decision  rc
+    local state  decision  rc  pgpWorkDir
     pgpArchiveVerified=false
+    pgpLegacyUnsigned=false
 
-    if [ ! -s "$FW_ZIP_FPATH" ] || ! _PGP_PathPermissions_ "$FW_ZIP_FPATH" file >/dev/null
+    if [ ! -f "$FW_ZIP_FPATH" ] || [ ! -s "$FW_ZIP_FPATH" ] || [ -L "$FW_ZIP_FPATH" ]
     then
         _PGP_Fail_ 'F/W Update ZIP file NOT found or invalid'
         return 1
     fi
-    state="$(_PGP_FetchSidecar_)" || state=error
-    if ! decision="$(_PGP_GetDecision_ rmerlin online "$release_version" "$state" normal)"
-    then
-        case "$state" in
-            absent) _PGP_Fail_ 'Required PGP signature file NOT found' ;;
-            error) _PGP_Fail_ 'Unable to retrieve or confirm the PGP signature file' ;;
-            *) _PGP_Fail_ 'PGP signature verification not permitted for this F/W Update' ;;
-        esac
-        return 1
-    fi
-
-    case "$decision" in
-        VERIFY_PGP)
-            if _PGP_RunEmbeddedVerifier_ "$FW_ZIP_FPATH" "$pgpZipStage/firmware.asc"
-            then
-                Say 'PGP signature verification for F/W Update ZIP file passed successfully.'
-            else
-                rc=$?
-                case "$rc" in
-                    1) _PGP_Fail_ 'PGP signature verification failed for the F/W Update ZIP file' ;;
-                    2|3) _PGP_Fail_ 'Invalid or unsupported PGP signature file' ;;
-                    4|6) _PGP_Fail_ 'Unable to verify the PGP signature file' ;;
-                    5) _PGP_Fail_ 'Invalid PGP signing key or router date/time' ;;
-                    *) _PGP_Fail_ 'Unexpected PGP signature verification error' ;;
-                esac
-                return 1
-            fi
-            ;;
-        CHECK_INDEPENDENT_SHA256)
-            Say 'No PGP signature file available for this older F/W version. Continuing with SHA256 checksum verification.'
-            ;;
-        *)
-            _PGP_Fail_ 'Unable to determine the PGP signature verification requirements'
+    (
+        pgpWorkDir="$(_PGP_PrivateDir_)" || { _PGP_Fail_ 'Unable to create the PGP temporary directory' ; exit 1 ; }
+        trap 'rm -rf -- "$pgpWorkDir"' 0
+        trap 'exit 1' HUP INT QUIT TERM
+        state="$(_PGP_FetchSidecar_ "$pgpWorkDir")" || state=error
+        if ! decision="$(_PGP_GetDecision_ rmerlin online "$release_version" "$state" normal)"
+        then
+            case "$state" in
+                absent) _PGP_Fail_ 'Required PGP signature file NOT found' ;;
+                error) _PGP_Fail_ 'Unable to retrieve or confirm the PGP signature file' ;;
+                *) _PGP_Fail_ 'PGP signature verification not permitted for this F/W Update' ;;
+            esac
             return 1
-            ;;
+        fi
+
+        case "$decision" in
+            VERIFY_PGP)
+                if _PGP_RunEmbeddedVerifier_ "$FW_ZIP_FPATH" "$pgpWorkDir/firmware.asc" "$pgpWorkDir"
+                then
+                    Say 'PGP signature verification for F/W Update ZIP file passed successfully.'
+                else
+                    rc=$?
+                    case "$rc" in
+                        1) _PGP_Fail_ 'PGP signature verification failed for the F/W Update ZIP file' ;;
+                        2|3) _PGP_Fail_ 'Invalid or unsupported PGP signature file' ;;
+                        4|6) _PGP_Fail_ 'Unable to verify the PGP signature file' ;;
+                        5) _PGP_Fail_ 'Invalid PGP signing key or router date/time' ;;
+                        *) _PGP_Fail_ 'Unexpected PGP signature verification error' ;;
+                    esac
+                    return 1
+                fi
+                ;;
+            CHECK_INDEPENDENT_SHA256)
+                Say 'No PGP signature file available for this older F/W version. Continuing with SHA256 checksum verification.'
+                exit 10
+                ;;
+            *)
+                _PGP_Fail_ 'Unable to determine the PGP signature verification requirements'
+                return 1
+                ;;
+        esac
+        exit 0
+    )
+    rc=$?
+    case "$rc" in
+        0) pgpArchiveVerified=true ;;
+        10) pgpArchiveVerified=true ; pgpLegacyUnsigned=true ;;
+        *) return 1 ;;
     esac
-    pgpArchiveVerified=true
     return 0
 }
 
-_PGP_ExtractOnline_()
-{
-    [ "$pgpArchiveVerified" = true ] && [ -s "$FW_ZIP_FPATH" ] && \
-       _PGP_PathPermissions_ "$FW_ZIP_FPATH" file >/dev/null || return 1
-    local list="$pgpZipStage/members.list"  selected="$pgpZipStage/members.safe"
-    local name  size  actual
+_UnzipUnsignedMerlin_()
+(
+    local workDir  archiveStem="${release_link##*/}"  name  size  actual
+    archiveStem="${archiveStem%.zip}"
+    workDir="$(_PGP_PrivateDir_)" || exit 1
+    trap 'rm -rf -- "$workDir"' 0
+    trap 'exit 1' HUP INT QUIT TERM
+    local list="$workDir/members.list"  selected="$workDir/members.safe"
 
     (
         PATH=/bin:/usr/bin:/sbin:/usr/sbin
@@ -7138,7 +6997,7 @@ _PGP_ExtractOnline_()
     [ -f "$list" ] && [ ! -L "$list" ] || return 1
 
     # Accept only bounded, flat archive entries for the selected release. #
-    LC_ALL=C awk -v stem="$pgpArchiveStem" '
+    LC_ALL=C awk -v stem="$archiveStem" '
         /^Archive: / && !header {header = 1; next}
         /^[[:space:]]*Length[[:space:]]+Date[[:space:]]+Time[[:space:]]+Name[[:space:]]*$/ && header && !columns {columns = 1; next}
         /^[[:space:]-]+$/ && columns && !rows {rows = 1; next}
@@ -7196,19 +7055,8 @@ _PGP_ExtractOnline_()
         [ "$actual" -eq "$size" ] && [ -f "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || return 1
     done < "$selected"
 
-    # Preserve ZIP retention on USB-attached storage. #
-    if printf '%s\n' "$pgpOriginalZip" | grep -qE '^(/tmp/mnt/|/tmp/opt/|/opt/)'
-    then
-        _ValidateUSBMountPoint_ "$FW_ZIP_BASE_DIR" 1 || return 1
-        [ ! -d "$pgpOriginalZip" ] && [ ! -L "$pgpOriginalZip" ] || return 1
-        mv -f "$FW_ZIP_FPATH" "$pgpOriginalZip" || return 1
-        keepZIPfile=1
-    fi
-    _PGP_RemoveStage_ "$pgpZipStage" || return 1
-    pgpZipStage=""
-    FW_ZIP_FPATH="$pgpOriginalZip"
-    return 0
-}
+    exit 0
+)
 
 ##---------------------------------------##
 ## Added by ExtremeFiretop [2026-Dec-09] ##
@@ -7299,9 +7147,13 @@ _PGP_RunEmbeddedVerifier_()
     PATH=/bin:/usr/bin:/sbin:/usr/sbin
     export PATH
     umask 077
-    bundle=$(_PGP_PrivateDir_ /tmp) || exit 4
-    trap 'rm -rf -- "$bundle"' 0
-    trap 'exit 4' HUP INT QUIT TERM
+    local bundle="$3"  hash  now
+    [ "$RMERLIN_PGP_KEY_STATE" = active ] || exit 5
+    now="$(date +%s)" || exit 4
+    case "$now" in ''|*[!0-9]*) exit 5 ;; esac
+    [ "${#now}" -le 10 ] && [ "$now" -ge "$RMERLIN_PGP_KEY_CREATED" ] || exit 5
+    if [ "$RMERLIN_PGP_KEY_EXPIRES" -ne 0 ] && [ "$now" -ge "$RMERLIN_PGP_KEY_EXPIRES" ]
+    then exit 5 ; fi
     cat > "$bundle/pgpverify.sh" <<'MERLINAU_EMBEDDED_VERIFIER_011' || exit 4
 #!/bin/sh
 # MerlinAU Option E proof of concept, 0.1.1 — NOT approved for firmware flashing.
@@ -7466,84 +7318,10 @@ openssl pkeyutl -verify -pubin -inkey "$T/key.pem" -pkeyopt "digest:$MD" -pkeyop
 printf 'Good signature (%s; signer %s)\n' "$MD" "$FP"
 exit 0
 MERLINAU_EMBEDDED_VERIFIER_011
-    {
-    cat <<'MERLINAU_TRUST_HEAD' || exit 4
-#!/bin/sh
-# PGP-14 standalone policy candidate; not a firmware updater.
-# Trusted caller must protect this bundle and all firmware staging inputs.
-# Usage: sh ./verify-trusted.sh rmerlin|gnuton ARCHIVE SIGNATURE
-PATH=/bin:/usr/bin:/sbin:/usr/sbin
-LC_ALL=C
-export PATH LC_ALL
-umask 077
-set -f
-fail() { rc=$1; shift; printf 'pgp-trust: %s\n' "$*" >&2; exit "$rc"; }
-[ "$#" -eq 3 ] || fail 2 'usage: PUBLISHER ARCHIVE SIGNATURE'
-publisher=$1
-archive=$2
-signature=$3
-case "$publisher" in
-    rmerlin)
-MERLINAU_TRUST_HEAD
-    printf '        key_state=%s\n' "$RMERLIN_PGP_KEY_STATE" || exit 4
-    printf '        key_created=%s\n' "$RMERLIN_PGP_KEY_CREATED" || exit 4
-    printf '        key_expires=%s\n' "$RMERLIN_PGP_KEY_EXPIRES" || exit 4
-    printf '        fingerprint=%s\n' "$RMERLIN_PGP_FINGERPRINT" || exit 4
-    printf '        pin=%s\n' "$RMERLIN_PGP_KEY_SHA256" || exit 4
-    cat <<'MERLINAU_TRUST_POLICY' || exit 4
-        ;;
-    gnuton) fail 5 'GNUton signing key not provisioned; no PGP trust established' ;;
-    *) fail 5 'unknown firmware publisher' ;;
-esac
-case "$key_state" in
-    active) ;;
-    revoked|retired) fail 5 'signing key disabled by local policy' ;;
-    *) fail 5 'invalid signing-key policy' ;;
-esac
-now=$(date +%s) || fail 4 'cannot read clock'
-case "$now" in ''|*[!0-9]*) fail 5 'invalid clock' ;; esac
-[ "${#now}" -le 10 ] && [ "$now" -ge "$key_created" ] || fail 5 'clock precedes signing-key creation'
-if [ "$key_expires" -ne 0 ] && [ "$now" -ge "$key_expires" ]; then
-    fail 5 'signing key expired under local policy'
-fi
-# Resolve the verifier alongside this trusted policy, not via a PATH search.
-case "$0" in */*) bundle=${0%/*}; [ -n "$bundle" ] || bundle=/ ;; *) bundle=. ;; esac
-bundle=$(CDPATH= cd -P -- "$bundle" && pwd -P) || fail 4 'cannot locate trusted bundle'
-verifier=$bundle/pgpverify.sh
-[ -f "$verifier" ] && [ -r "$verifier" ] || fail 4 'bundled verifier missing'
-# Detect accidental or unprivileged alteration of the trusted companion file.
-MERLINAU_TRUST_POLICY
-    printf 'verifier_pin=%s\n' "$PGP_VERIFIER_SHA256" || exit 4
-    cat <<'MERLINAU_TRUST_KEY_SETUP' || exit 4
-hash=$(openssl dgst -sha256 "$verifier") || fail 4 'cannot hash bundled verifier'
-[ "${hash##* }" = "$verifier_pin" ] || fail 5 'bundled verifier hash mismatch'
-# Exclusive private directory, no persistent or downloaded public key file.
-T=; i=0
-while [ "$i" -lt 32 ]; do
-    candidate=/tmp/merlinau-pgp-trust.$$.$i
-    if mkdir "$candidate" 2>/dev/null; then T=$candidate; break; fi
-    i=$((i+1))
-done
-[ -n "$T" ] || fail 4 'cannot allocate private trust directory'
-trap 'rm -rf "$T"' 0
-trap 'exit 4' HUP INT QUIT TERM
-case "$publisher" in
-rmerlin)
-cat > "$T/key.pem" <<'MERLINAU_PINNED_PEM' || fail 4 'cannot stage pinned key'
-MERLINAU_TRUST_KEY_SETUP
-    printf '%s\n' "$RMERLIN_PGP_PUBLIC_KEY" || exit 4
-    cat <<'MERLINAU_TRUST_TAIL' || exit 4
-MERLINAU_PINNED_PEM
-;;
-*) fail 5 'no embedded signing key for publisher' ;;
-esac
-# v0.1.1 pins the PEM again and uses only its private copy.
-# Never retry with a different publisher or an untrusted key.
-sh "$verifier" "$T/key.pem" "$archive" "$signature" "$pin" "$fingerprint"
-exit "$?"
-MERLINAU_TRUST_TAIL
-    } > "$bundle/verify-trusted.sh" || exit 4
-    sh "$bundle/verify-trusted.sh" rmerlin "$1" "$2"
+    hash="$(openssl dgst -sha256 "$bundle/pgpverify.sh")" || exit 4
+    [ "${hash##* }" = "$PGP_VERIFIER_SHA256" ] || exit 5
+    printf '%s\n' "$RMERLIN_PGP_PUBLIC_KEY" > "$bundle/key.pem" || exit 4
+    sh "$bundle/pgpverify.sh" "$bundle/key.pem" "$1" "$2" "$RMERLIN_PGP_KEY_SHA256" "$RMERLIN_PGP_FINGERPRINT"
 )
 
 ##----------------------------------------##
@@ -7551,11 +7329,17 @@ MERLINAU_TRUST_TAIL
 ##----------------------------------------##
 _DownloadForMerlin_()
 {
-    _PGP_StageOnline_ || return 1
+    if ! _PGP_ReleaseIdentity_
+    then _PGP_Fail_ 'Unable to verify the F/W release URL' ; return 1
+    fi
+    # Never follow an existing symlink when downloading the firmware. #
+    rm -f "$FW_ZIP_FPATH" || return 1
     if ! (umask 077 ; wget --tries=5 --waitretry=5 --retry-connrefused \
          -O "$FW_ZIP_FPATH" "$release_link")
-    then return 1 ; fi
-    _PGP_AuthenticateArchive_
+    then rm -f "$FW_ZIP_FPATH" ; return 1 ; fi
+    if ! _PGP_AuthenticateArchive_
+    then rm -f "$FW_ZIP_FPATH" ; return 1 ; fi
+    return 0
 }
 
 ##------------------------------------------##
@@ -7563,6 +7347,11 @@ _DownloadForMerlin_()
 ##------------------------------------------##
 _UnzipMerlin_()
 {
+    if ! "$offlineUpdateTrigger" && [ "${pgpArchiveVerified:-false}" != true ]
+    then
+        Say "${REDct}**ERROR**${NOct}: F/W Update ZIP file has NOT been verified."
+        return 1
+    fi
     unzipOutputFile="${TEMP_DIR}/MerlinAU_unzip_$$.log"
 
     Say "-----------------------------------------------------------"
@@ -7572,7 +7361,10 @@ _UnzipMerlin_()
     Say "-----------------------------------------------------------"
 
     # Extracting the firmware binary image
-    unzip -o "$FW_ZIP_FPATH" -d "$FW_BIN_DIR" -x README* > "$unzipOutputFile" 2>&1
+    if ! "$offlineUpdateTrigger" && [ "${pgpLegacyUnsigned:-false}" = true ]
+    then _UnzipUnsignedMerlin_ > "$unzipOutputFile" 2>&1
+    else unzip -o "$FW_ZIP_FPATH" -d "$FW_BIN_DIR" -x 'README*' > "$unzipOutputFile" 2>&1
+    fi
     unzipStatus=$?
 
     while IFS= read -r line
@@ -11307,14 +11099,13 @@ _RunBackupmon_()
 ##------------------------------------------##
 _RunOfflineUpdateNow_()
 {
-    local retCode  pgpManualConfirmed=false
+    local retCode
     "$isInteractive" && "$inMenuMode" || return 2
     local offlineConfigFile="${SETTINGS_DIR}/offline_updates.txt"
 
     _ClearOfflineUpdateState_()
     {
         offlineUpdateTrigger=false
-        pgpManualConfirmed=false
         theMenuReturnPromptMsg="$mainMenuReturnPromptStr"
         if [ $# -eq 0 ] || [ -z "$1" ] ; then return 0 ; fi
         [ "$1" != "1" ] && printf "$1"
@@ -11378,7 +11169,6 @@ _RunOfflineUpdateNow_()
     _ShowLogo_
     printf "\n---------------------------------------------------\n"
 
-    pgpManualConfirmed=true
     offlineUpdateTrigger=true
     theMenuReturnPromptMsg="$advnMenuReturnPromptStr"
 
@@ -11520,41 +11310,19 @@ _Unmount_Eject_USB_Drives_()
 ##----------------------------------------##
 _RunFirmwareUpdateNow_()
 {
-    if "$offlineUpdateTrigger"
-    then
-        if ! "$isInteractive" || ! "$inMenuMode" || [ "${pgpManualConfirmed:-false}" != true ]
-        then
-            Say "${REDct}**ERROR**${NOct}: Offline update requires fresh interactive authorization."
-            return 1
-        fi
-        pgpManualConfirmed=false
-        _RunFirmwareUpdateNowImpl_ "$@"
-        return "$?"
-    fi
-    if "$isGNUtonFW"
-    then
-        _RunFirmwareUpdateNowImpl_ "$@"
-        return "$?"
-    fi
-    # Scope staging to this update attempt. #
-    local FW_BIN_DIR="$FW_BIN_DIR"  FW_ZIP_BASE_DIR="$FW_ZIP_BASE_DIR"
-    local FW_ZIP_DIR="$FW_ZIP_DIR"  FW_ZIP_FPATH="$FW_ZIP_FPATH"
-    local pgpZipStage=""  pgpBinStage=""  pgpOriginalZip=""
-    local pgpArchiveName=""  pgpArchiveStem=""  pgpArchiveVerified=false
-    local result
-    keepZIPfile=0
-    _RunFirmwareUpdateNowImpl_ "$@"
-    result=$?
-    if ! _PGP_Cleanup_ && [ "$result" -eq 0 ]
-    then result=1 ; fi
-    return "$result"
-}
-
-_RunFirmwareUpdateNowImpl_()
-{
     local fwUploadResponseFile="/tmp/upload_response.txt"
     local fwUploadDiagFile="${SETTINGS_DIR}/last_fw_upload_response.txt"
     local curlRC=0  uploadHTTPcode=""
+    local releaseSignature=""  pgpArchiveVerified=false  pgpLegacyUnsigned=false
+    if "$offlineUpdateTrigger" && { ! "$isInteractive" || ! "$inMenuMode" ; }
+    then return 1 ; fi
+    if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW"
+    then
+        # Keep temporary USB/RAM fallback paths scoped to this update. #
+        local FW_BIN_DIR="$FW_BIN_DIR"  FW_ZIP_BASE_DIR="$FW_ZIP_BASE_DIR"
+        local FW_ZIP_DIR="$FW_ZIP_DIR"  FW_ZIP_FPATH="$FW_ZIP_FPATH"
+        keepZIPfile=0
+    fi
 
     _WaitForFirmwareUpload_()
     {
@@ -11729,8 +11497,16 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
             retCode="$?"
         else
             Say "Using release information for Merlin Firmware."
-            set -- $(_GetLatestFWUpdateVersionFromWebsite_ "$FW_SFURL_RELEASE")
+            local releaseInfo
+            releaseInfo="$(_GetLatestFWUpdateVersionFromWebsite_ "$FW_SFURL_RELEASE" pgp)"
             retCode="$?"
+            set -- $releaseInfo
+            if [ "$#" -eq 3 ]
+            then
+                releaseSignature="$3"
+                set -- "$1" "$2"
+            else retCode=1
+            fi
         fi
         if [ "$retCode" -eq 0 ] && [ $# -eq 2 ] && \
            [ "$1" != "**ERROR**" ] && [ "$2" != "**NO_URL**" ]
@@ -11877,18 +11653,9 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     then
         _CopyGnutonFiles_
         retCode="$?"
-    elif "$offlineUpdateTrigger"
-    then
+    else
         _UnzipMerlin_
         retCode="$?"
-    else
-        _PGP_ExtractOnline_
-        retCode="$?"
-        if [ "$retCode" -ne 0 ]
-        then
-            Say "${REDct}**ERROR**${NOct}: Unable to decompress the verified F/W Update ZIP file. F/W Update cancelled."
-            _SendEMailNotification_ FAILED_FW_UNZIP_STATUS
-        fi
     fi
     if [ "$retCode" -ne 0 ]
     then
