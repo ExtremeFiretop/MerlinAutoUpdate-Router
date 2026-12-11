@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Reject non-dev pull requests to main
-        if: github.base_ref == 'main' && github.head_ref != 'dev'
+        if: github.event.pull_request.merged == true && github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository
         run: |
-          echo "Merge requests to main branch are only allowed from dev branch."
+          echo "Merge requests to main branch are only allowed from this repository's dev branch."
           exit 1

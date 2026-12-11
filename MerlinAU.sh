@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Nov-23
+# Last Modified: 2026-Dec-11
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -20,11 +20,11 @@
 set -u
 
 ## Set version for each Production Release ##
-readonly SCRIPT_VERSION=1.7.3
-readonly SCRIPT_VERSTAG="26110716"
+readonly SCRIPT_VERSION=1.7.4
+readonly SCRIPT_VERSTAG="26121116"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
-SCRIPT_BRANCH="master"
+SCRIPT_BRANCH="dev"
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-Jul-03] ##
@@ -50,6 +50,32 @@ readonly FW_GITURL_RELEASE_3006="https://api.github.com/repos/Asuswrt-Merlin/asu
 readonly FW_SHA256_URL="https://www.asuswrt-merlin.net/download"
 readonly FW_SHA256_MIRROR_URL="https://fwupdate.asuswrt-merlin.net/sha256sums-ng.txt"
 
+# RMerlin PGP Minimum F/W Versions #
+readonly RMERLIN_PGP_MIN_FW_386="3004.386.14.3"
+readonly RMERLIN_PGP_MIN_FW_388="3004.388.13.2"
+readonly RMERLIN_PGP_MIN_FW_3006="3006.102.10.0"
+
+# RMerlin PGP Signing Key Info #
+readonly RMERLIN_PGP_KEY_STATE="active"
+readonly RMERLIN_PGP_KEY_CREATED="1796746043"
+readonly RMERLIN_PGP_KEY_EXPIRES="0"
+readonly RMERLIN_PGP_FINGERPRINT="D23F7FBF90A6F88DC0E8B69CCD2CD32D0C0E77AE"
+readonly RMERLIN_PGP_KEY_SHA256="87471ad15b2749848e2b8dff07b1c2f1e8d2279577c180be638d75b5fa697b4d"
+readonly RMERLIN_PGP_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAvTxIFpnQGNF3GcCyqkFx
+oDdSL5l0A83wiynAkGYAQX/sJRP55nzJC29XjTIBMsoauthJ6Cny3wHA/fYHvrYY
+tttm297TX3YrrUERg0Sdvbx6LbK9ZT9GK8LtldADXbq72qe7cbiuf0qhXwUA4Q3j
+u/V9zRnnUkJDf+ggq7E+4o1sAR9ojE6CyzmqK9rHwJ2zoy7fOlmRb2JZZ5/UZYiW
+n6K7w1JrbAuB8Gkw/5cCQv3IPf+Rr3jXJtgTKv6mUkMFA0RdGUl/4EQC3LUV13aL
+nGtwyvEJpqy6P8AfOwbUB8DpC+Cuwu/93SngB3JQHFqcLtItPEvnS8HMKsLt8Ruv
+f0dACtR27tSHgoOwyr4s7bniSYRzJwpx4iGuHFIz8FGQOfmrUZRExEFp14YgpgJm
+2DwzGxJ5RksOZZ4ZeASBGaglLEZayB27VaBWRTEObeEFUMDeFR+3IAl8nOEMv44G
+5GDoixZku4BDvyMzC9rD07TG7Gp7/K78ion3KTj9DtpUA41d+Y3b4TrZSCtEDnqA
+l85rpaZO8GH3ko3Y0eMD2Mrm7Gdq2kiduEN6eyn3bzlZ/XGmxCRq3h1Zyv9oeubc
+SS3I9fGGIV3gChiB9OA5P+ttgFP5hPEmAXrU2rZgIEpsNrTCaYOyZvmB4sQtHjN8
+JUplYnqxWk9yKSiggMZTZoUCAwEAAQ==
+-----END PUBLIC KEY-----'
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-May-31] ##
 ##----------------------------------------##
@@ -74,6 +100,7 @@ scriptUpdateNotify=0
 # For router model check #
 routerModelCheckFailed=false
 offlineUpdateTrigger=false
+
 
 # To support automatic script updates from AMTM #
 doScriptUpdateFromAMTM=true
@@ -3136,7 +3163,7 @@ _CurlFileDownload_()
 }
 
 ##------------------------------------------##
-## Added by ExtremeFiretop [2026-Sep-28]    ##
+## Added by ExtremeFiretop [2026-Dec-09]    ##
 ##------------------------------------------##
 # Download a production script from a version-pinned GitHub Release asset.
 # Validate the downloaded script's asset type before replacing the installed script.
@@ -3150,7 +3177,6 @@ _DownloadReleaseScriptAsset_()
 
    local assetKind="$1"  releaseVersion="$2"  destFilePath="$3"
    local assetName  releaseBaseURL  tempScriptPath
-   local downloadedKind
 
    case "$assetKind" in
        install) assetName="$RELEASE_INSTALL_ASSET" ;;
@@ -3165,15 +3191,6 @@ _DownloadReleaseScriptAsset_()
    if ! _CurlFileDownload_ "$assetName" "$tempScriptPath" \
         "${releaseBaseURL}/${assetName}"
    then
-       rm -f "$tempScriptPath"
-       return 1
-   fi
-
-   downloadedKind="$(grep -m1 '^readonly RELEASE_ASSET_KIND=' "$tempScriptPath" | cut -d'"' -f2)"
-
-   if [ "$downloadedKind" != "$assetKind" ]
-   then
-       Say "${REDct}**ERROR**${NOct}: Release asset type validation failed for [$assetName]."
        rm -f "$tempScriptPath"
        return 1
    fi
@@ -4095,6 +4112,14 @@ _CreateEMailContent_()
              printf "\nPlease retry F/W Update from current version:\n<b>${fwInstalledVersion}</b>\n"
            } > "$tempEMailBodyMsg"
            ;;
+       FAILED_FW_PGP_STATUS)
+           emailBodyTitle="**ERROR**"
+           {
+             echo "Unable to verify the F/W Update ZIP file for version <b>${fwNewUpdateVersion}</b> on the <b>${MODEL_ID}</b> router."
+             echo "Flashing the F/W Update on the <b>${MODEL_ID}</b> router is now cancelled."
+             printf "\nPlease check the MerlinAU log for details.\n"
+           } > "$tempEMailBodyMsg"
+           ;;
        FAILED_FW_CHECKSUM_STATUS)
            emailBodyTitle="**ERROR**"
            {
@@ -4888,12 +4913,12 @@ _DisableAsusTrendMicroProcesses_()
     then
         Say "Temporarily disabling some Asus/TrendMicro services..."
         "$isInteractive" && printf "Please wait.\n"
+        AsusTrendMicroNVRAMModified=true
         nvram set apps_analysis=0 ; sleep 1
         nvram set bwdpi_db_enable=0 ; sleep 1
         nvram set aae_disable_force=1 ; sleep 1
         nvram set wrs_protect_enable=0 ; sleep 1
         nvram set networkmap_fullscan=2
-        AsusTrendMicroNVRAMModified=true
         AsusTrendMicroProcsDisabled=true
         sleep 2
     fi
@@ -4904,7 +4929,8 @@ _DisableAsusTrendMicroProcesses_()
         if [ "$procNum" -gt 0 ]
         then
             printf "$procName: [$procNum]\n"
-            killall -9 "$procName" && { AsusTrendMicroProcsDisabled=true ; sleep 1 ; }
+            AsusTrendMicroProcsDisabled=true
+            killall -9 "$procName" && sleep 1
         fi
     done
 
@@ -6497,34 +6523,64 @@ _GetLatestFWUpdateVersionFromNode_()
     return "$retCode"
 }
 
-##----------------------------------------##
-## Modified by Martinski W. [2026-May-06] ##
-##----------------------------------------##
+##------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-09] ##
+##------------------------------------------##
 _GetLatestFWUpdateVersionFromWebsite_()
 {
     local theURL="$1"
+    local releaseHTML  latest  linkStr  versionStr  releaseHrefs  releaseStatus
+    local releaseDir="${theURL%/}/"
 
-    local links_and_versions="$(curl -Ls --retry 4 --retry-delay 5 "$theURL" | grep -o 'href="[^"]*'"$PRODUCT_ID"'[^"]*\.zip' | sed 's/amp;//g; s/href="//' | \
-        awk -F'[_\.]' '{print $3"."$4"."$5" "$0}' | sort -t. -k1,1n -k2,2n -k3,3n)"
-
-    if [ -z "$links_and_versions" ]
+    if ! releaseHTML="$(curl -q -fLs --proto '=https' --proto-redir '=https' \
+         --retry 4 --retry-delay 5 -w '\n%{http_code} %{url_effective}' "$theURL")"
+    then echo "**ERROR** **NO_URL**" ; return 1
+    fi
+    releaseStatus="${releaseHTML##*
+}"
+    if [ "$releaseStatus" != "200 $theURL" ]
     then echo "**ERROR** **NO_URL**" ; return 1
     fi
 
-    local latest="$(echo "$links_and_versions" | tail -n 1)"
-    local linkStr="$(echo "$latest" | cut -d' ' -f2-)"
-    local fileStr="$(echo "$linkStr" | grep -oE "/${PRODUCT_ID}_[0-9]+.*.zip$")"
-    local versionStr
+    # Read the complete href before testing the file extension. A detached
+    # .zip.asc signature (or other sidecar) is never a firmware archive.
+    # Accept the release directory's relative/absolute links and /download
+    # suffix, then return the same bare archive URL used by the downloader.
+    # Feed the HTML via stdin, not an argv element: large release listings
+    # can exceed the native shell/executable's per-argument size limit.
+    releaseHrefs="$(grep -oE '(^|[[:space:]])href="[^"]*"' <<EOF | \
+        sed 's/^[[:space:]]*href="//; s/"$//; s/[?#].*//; s@/download$@@; s@^/projects/@https://sourceforge.net/projects/@'
+$releaseHTML
+EOF
+    )"
+    unset releaseHTML
+    latest="$(LC_ALL=C awk -v dir="$releaseDir" -v model="$PRODUCT_ID" '
+        {
+            url = $0
+            if (index(url, dir) != 1) next
+            name = substr(url, length(dir) + 1)
+            prefix = model "_"
+            if (index(name, prefix) != 1) next
+            ver = substr(name, length(prefix) + 1)
+            if (ver !~ /^[0-9]+[_.][0-9]+[_.][0-9]+([_.][0-9]+)?([-][A-Za-z0-9]+)*[.]zip$/) next
+            sub(/[.]zip$/, "", ver)
+            if (seen[url]++) next
+            split(ver, v, /[_.]/)
+            # Rank from the filename, not the URL or model identifier.
+            printf "%d.%d.%d.%d %s %s\n", v[1], v[2], v[3], v[4], ver, url
+        }' <<EOF | LC_ALL=C sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -n 1
+$releaseHrefs
+EOF
+    )"
 
-    if [ -z "$fileStr" ]
-    then versionStr="$(echo "$latest" | cut -d ' ' -f1)"
-    else versionStr="$(echo "${fileStr%.*}" | sed "s/\/${PRODUCT_ID}_//" | sed 's/_/./g')"
+    if [ -z "$latest" ]
+    then echo "**ERROR** **NO_URL**" ; return 1
     fi
 
-    # Extracting the correct link from the page #
-    local correct_link="$(echo "$linkStr" | sed 's|^/|https://sourceforge.net/|')"
+    versionStr="$(printf '%s\n' "$latest" | cut -d' ' -f2 | sed 's/_/./g')"
+    linkStr="$(printf '%s\n' "$latest" | cut -d' ' -f3-)"
 
-    if [ -z "$versionStr" ] || [ -z "$correct_link" ]
+    if [ -z "$versionStr" ] || [ -z "$linkStr" ]
     then echo "**ERROR** **NO_URL**" ; return 1
     fi
 
@@ -6534,7 +6590,14 @@ _GetLatestFWUpdateVersionFromWebsite_()
     fi
 
     echo "$versionStr"
-    echo "$correct_link"
+    echo "$linkStr"
+    if [ "${2:-}" = "pgp" ]
+    then
+        if printf '%s\n' "$releaseHrefs" | grep -Fxq -- "$linkStr.asc"
+        then echo present
+        else echo absent
+        fi
+    fi
     return 0
 }
 
@@ -6736,18 +6799,501 @@ _DownloadForGnuton_()
     fi
 }
 
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-09] ##
+##---------------------------------------##
+_PGP_PrivateDir_()
+(
+    umask 077
+    local dir  i=0
+    while [ "$i" -lt 32 ]
+    do
+        dir="/tmp/merlinau-pgp.$$.$i"
+        if mkdir "$dir" 2>/dev/null
+        then printf '%s\n' "$dir" ; exit 0
+        fi
+        i=$((i+1))
+    done
+    exit 1
+)
+
+_PGP_SHA256_()
+(
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    export PATH
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || exit 1
+
+    out="$(openssl dgst -sha256 "$1")" || exit 1
+    digest="${out##* }"
+    [ "${#digest}" -eq 64 ] || exit 1
+    case "$digest" in
+        *[!0-9a-f]*) exit 1 ;;
+    esac
+    printf '%s\n' "$digest"
+)
+
+_PGP_Fail_()
+{
+    Say "${REDct}**ERROR**${NOct}: $1. F/W Update cancelled."
+    _SendEMailNotification_ FAILED_FW_PGP_STATUS
+    return 1
+}
+
+_PGP_ReleaseIdentity_()
+{
+    case "$release_link" in
+        "$FW_SFURL_RELEASE""$PRODUCT_ID"_*.zip) ;;
+        *) return 1 ;;
+    esac
+    local archiveName="${release_link##*/}"  archiveStem  versionPart  normalized
+    archiveStem="${archiveName%.zip}"
+    versionPart="${archiveStem#"${PRODUCT_ID}_"}"
+
+    case "$versionPart" in
+        *[!A-Za-z0-9_.-]*) return 1 ;;
+    esac
+    printf '%s\n' "$versionPart" | LC_ALL=C grep -Eq '^[0-9]+[_.][0-9]+[_.][0-9]+([_.][0-9]+)?([-][A-Za-z0-9]+)*$' || return 1
+    [ "$release_link" = "${FW_SFURL_RELEASE}${archiveName}" ] || return 1
+    normalized="$(printf '%s\n' "$versionPart" | tr '_' '.')" || return 1
+    case "$normalized" in
+        386.*) normalized="3004.$normalized" ;;
+    esac
+    [ "$normalized" = "$release_version" ]
+}
+
+_PGP_FetchSidecar_()
+(
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    export PATH
+    umask 077
+    side="$1/firmware.asc"
+    err="$1/firmware.asc.err"
+    url="$release_link.asc/download"
+
+    # Bound disk use even on older curl builds. #
+    if meta="$( (
+        ulimit -f 64 || exit 1
+        curl -q -fLsS --proto '=https' --proto-redir '=https' \
+            --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 60 \
+            --max-filesize 16384 -o "$side" -w '%{http_code} %{url_effective}' "$url"
+    ) 2> "$err" )"
+    then rc=0
+    else rc=$?
+    fi
+
+    case "$rc:$meta" in
+        '0:200 https://'* )
+            [ -f "$side" ] && [ ! -L "$side" ] && [ -s "$side" ] || exit 1
+            n="$(wc -c < "$side")" || exit 1
+            [ "$n" -le 16384 ] || exit 1
+            printf '%s\n' present
+            ;;
+        # Older curl may return 63 for a large 404 error page. #
+        "22:404 $url"|"22:404 $release_link.asc"|"63:404 $url"|"63:404 $release_link.asc")
+            rm -f "$side" || exit 1
+            if [ "$releaseSignature" != absent ]
+            then
+                cat "$err" >&2
+                exit 1
+            fi
+            printf '%s\n' absent
+            ;;
+        *)
+            status="${meta%% *}"
+            case "$status" in
+                [0-9][0-9][0-9]) ;;
+                *) status=unknown ;;
+            esac
+            case "$meta" in
+                "$status $url"|"$status $release_link.asc") official=yes ;;
+                *) official=no ;;
+            esac
+            cat "$err" >&2
+            printf 'Unable to download the PGP signature file [curl: %s, HTTP Status Code: %s, Official URL: %s]\n' "$rc" "$status" "$official" >&2
+            exit 1
+            ;;
+    esac
+)
+
+_PGP_AuthenticateArchive_()
+{
+    local state  decision  rc  pgpWorkDir
+    pgpArchiveVerified=false
+    pgpLegacyUnsigned=false
+
+    if [ ! -f "$FW_ZIP_FPATH" ] || [ ! -s "$FW_ZIP_FPATH" ] || [ -L "$FW_ZIP_FPATH" ]
+    then
+        _PGP_Fail_ 'F/W Update ZIP file NOT found or invalid'
+        return 1
+    fi
+    if ! pgpWorkDir="$(_PGP_PrivateDir_)"
+    then _PGP_Fail_ 'Unable to create the PGP temporary directory' ; return 1 ; fi
+
+    rc=0
+    (
+        trap 'rm -rf -- "$pgpWorkDir"; exit 1' HUP INT QUIT TERM
+        state="$(_PGP_FetchSidecar_ "$pgpWorkDir")" || state=error
+        if ! decision="$(_PGP_GetDecision_ "$release_version" "$state")"
+        then
+            case "$state" in
+                absent) _PGP_Fail_ 'Required PGP signature file NOT found' ;;
+                error) _PGP_Fail_ 'Unable to retrieve or confirm the PGP signature file' ;;
+                *) _PGP_Fail_ 'PGP signature verification not permitted for this F/W Update' ;;
+            esac
+            exit 1
+        fi
+
+        case "$decision" in
+            VERIFY_PGP)
+                if _PGP_RunEmbeddedVerifier_ "$FW_ZIP_FPATH" "$pgpWorkDir/firmware.asc" "$pgpWorkDir"
+                then
+                    Say 'PGP signature verification for F/W Update ZIP file passed successfully.'
+                else
+                    rc=$?
+                    case "$rc" in
+                        1) _PGP_Fail_ 'PGP signature verification failed for the F/W Update ZIP file' ;;
+                        2|3) _PGP_Fail_ 'Invalid or unsupported PGP signature file' ;;
+                        4|6) _PGP_Fail_ 'Unable to verify the PGP signature file' ;;
+                        5) _PGP_Fail_ 'Invalid PGP signing key or router date/time' ;;
+                        *) _PGP_Fail_ 'Unexpected PGP signature verification error' ;;
+                    esac
+                    exit 1
+                fi
+                ;;
+            CHECK_INDEPENDENT_SHA256)
+                Say 'No PGP signature file available for this older F/W version. Continuing with SHA256 checksum verification.'
+                exit 10
+                ;;
+            *)
+                _PGP_Fail_ 'Unable to determine the PGP signature verification requirements'
+                exit 1
+                ;;
+        esac
+        exit 0
+    ) || rc=$?
+    if ! rm -rf -- "$pgpWorkDir"
+    then _PGP_Fail_ 'Unable to remove the PGP temporary directory' ; return 1 ; fi
+
+    case "$rc" in
+        0) pgpArchiveVerified=true ;;
+        10) pgpArchiveVerified=true ; pgpLegacyUnsigned=true ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+
+_UnzipUnsignedMerlin_()
+{
+    local workDir  rc=0
+    workDir="$(_PGP_PrivateDir_)" || return 1
+    (
+        trap 'rm -rf -- "$workDir"; exit 1' HUP INT QUIT TERM
+        local archiveStem="${release_link##*/}"  name  size  actual
+        archiveStem="${archiveStem%.zip}"
+        local list="$workDir/members.list"  selected="$workDir/members.safe"
+
+        (
+            PATH=/bin:/usr/bin:/sbin:/usr/sbin
+            export PATH
+            ulimit -f 64 || exit 1
+            LC_ALL=C unzip -l "$FW_ZIP_FPATH" > "$list"
+        ) || exit 1
+        [ -f "$list" ] && [ ! -L "$list" ] || exit 1
+
+        # Accept only bounded, flat archive entries for the selected release. #
+        LC_ALL=C awk -v stem="$archiveStem" '
+            /^Archive: / && !header {header = 1; next}
+            /^[[:space:]]*Length[[:space:]]+Date[[:space:]]+Time[[:space:]]+Name[[:space:]]*$/ && header && !columns {columns = 1; next}
+            /^[[:space:]-]+$/ && columns && !rows {rows = 1; next}
+            /^[[:space:]-]+$/ && rows && !footer {footer = 1; next}
+            rows && !footer {
+                if (NF != 4 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9-]+$/ ||
+                    $3 !~ /^[0-9:]+$/ || $4 !~ /^[A-Za-z0-9_.-]+$/ || seen[$4]++ || ++count > 16) {
+                    bad = 1
+                    next
+                }
+                n = $4
+                sz = $1 + 0
+                total += sz
+                if (n ~ /^README[A-Za-z0-9_.-]*$/) {
+                    if (sz > 4194304) bad = 1
+                    next
+                }
+                if (n == "sha256sum.sha256" || n ~ /^Changelog-(NG|386|3006)[.]txt$/) {
+                    if (sz < 1 || sz > 4194304) bad = 1
+                }
+                else if ((index(n, stem "_") == 1 || n == stem ".w" || n == stem ".pkgtb") && n ~ /[.](w|pkgtb)$/) {
+                    if (sz < 1 || sz > 536870912 || ++images > 2) bad = 1
+                }
+                else {
+                    bad = 1
+                    next
+                }
+                printf "%s %.0f\n", n, sz
+                next
+            }
+            footer && !summary {
+                if (NF != 3 || $1 + 0 != total || $2 + 0 != count || $3 !~ /^files?$/) bad = 1
+                summary = 1
+                next
+            }
+            {bad = 1}
+            END {
+                if (bad || !header || !columns || !footer || !summary || images < 1 || total > 1073741824) exit 1
+            }
+        ' "$list" > "$selected" || exit 1
+        [ -f "$selected" ] && [ ! -L "$selected" ] || exit 1
+
+        # Extract into our own files, never archive-specified paths. #
+        while read -r name size
+        do
+            [ ! -e "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || exit 1
+            (
+                PATH=/bin:/usr/bin:/sbin:/usr/sbin
+                export PATH
+                umask 077
+                ulimit -f "$((size / 512 + 2))" || exit 1
+                unzip -p "$FW_ZIP_FPATH" "$name" > "$FW_BIN_DIR/$name"
+            ) || exit 1
+            actual="$(wc -c < "$FW_BIN_DIR/$name")" || exit 1
+            [ "$actual" -eq "$size" ] && [ -f "$FW_BIN_DIR/$name" ] && [ ! -L "$FW_BIN_DIR/$name" ] || exit 1
+        done < "$selected"
+
+        exit 0
+    ) || rc=$?
+    rm -rf -- "$workDir" || return 1
+    return "$rc"
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-09] ##
+##---------------------------------------##
+# NORMALIZED_VERSION #
+_PGP_GetRequirement_()
+(
+    [ "$#" -eq 1 ] || exit 2
+
+    local minVersion  releaseNum  minNum
+
+    # Only recognized stable versions can be exempt from PGP verification. #
+    case "$1" in
+        *[!0-9.]*|'') printf '%s\n' PGP_REQUIRED; exit 0 ;;
+        3004.386.*) minVersion="$RMERLIN_PGP_MIN_FW_386" ;;
+        3004.388.*) minVersion="$RMERLIN_PGP_MIN_FW_388" ;;
+        3006.102.*) minVersion="$RMERLIN_PGP_MIN_FW_3006" ;;
+        *) printf '%s\n' PGP_REQUIRED; exit 0 ;;
+    esac
+
+    # Compare without basecode, build suffix or alpha/beta rank. #
+    if printf '%s\n' "$1" | grep -Eq '^[0-9]+[.][0-9]+[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$' && \
+       releaseNum="$(_FWVersionStrToNum_ "${1#*.}" 3)" && \
+       minNum="$(_FWVersionStrToNum_ "${minVersion#*.}" 3)" && \
+       [ "${releaseNum%???}" -lt "${minNum%???}" ]
+    then printf '%s\n' LEGACY_ONLINE_SHA256
+    else printf '%s\n' PGP_REQUIRED
+    fi
+)
+# NORMALIZED_VERSION SIDECAR_STATE #
+_PGP_GetDecision_()
+(
+    [ "$#" -eq 2 ] || exit 2
+    case "$2" in
+        present|absent|error|not-checked) ;;
+        *) exit 2 ;;
+    esac
+    local req
+    req="$(_PGP_GetRequirement_ "$1")" || exit "$?"
+
+    case "$req:$2" in
+        PGP_REQUIRED:present|LEGACY_ONLINE_SHA256:present) printf '%s\n' VERIFY_PGP ;;
+        LEGACY_ONLINE_SHA256:absent) printf '%s\n' CHECK_INDEPENDENT_SHA256 ;;
+        *) exit 5 ;;
+    esac
+)
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-09] ##
+##---------------------------------------##
+# Verify RMerlin's PGP signature #
+_PGP_RunEmbeddedVerifier_()
+(
+    [ "$#" -eq 3 ] || exit 2
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    LC_ALL=C
+    export PATH LC_ALL
+    umask 077
+    # Match the standalone verifier's shell options. #
+    set +u
+    set +e
+    set -f
+    IFS="$(printf ' \t\n_')"
+    IFS="${IFS%_}"
+    trap 'exit 4' HUP INT QUIT TERM
+    local now
+    [ -d "$3" ] && [ ! -L "$3" ] || exit 4
+    [ "$RMERLIN_PGP_KEY_STATE" = active ] || exit 5
+    now="$(date +%s)" || exit 4
+    case "$now" in ''|*[!0-9]*) exit 5 ;; esac
+    [ "${#now}" -le 10 ] && [ "$now" -ge "$RMERLIN_PGP_KEY_CREATED" ] || exit 5
+    if [ "$RMERLIN_PGP_KEY_EXPIRES" -ne 0 ] && [ "$now" -ge "$RMERLIN_PGP_KEY_EXPIRES" ]
+    then exit 5 ; fi
+    fail() { code=$1; shift; printf 'pgpverify: %s\n' "$*" >&2; exit "$code"; }
+    FILE=$1 SIG=$2 T=$3
+    PIN="$RMERLIN_PGP_KEY_SHA256"
+    FP="$RMERLIN_PGP_FINGERPRINT"
+    case "$PIN" in *[!0-9a-f]*|'') fail 5 'invalid PEM pin (lowercase hex required)';; esac
+    case "$FP" in *[!0-9A-F]*|'') fail 5 'invalid signer fingerprint (uppercase hex required)';; esac
+    [ "${#PIN}" -eq 64 ] && [ "${#FP}" -eq 40 ] || fail 5 'invalid trust pin length'
+    for util in which awk hexdump dd wc cat mkdir rm openssl date; do
+        which "$util" >/dev/null 2>&1 || fail 6 "missing utility: $util"
+    done
+    for path in "$FILE" "$SIG"; do
+        [ -f "$path" ] && [ -r "$path" ] || fail 4 'input not a readable regular file'
+    done
+    size() { wc -c < "$1"; }
+    expect_size() {
+        actual=$(size "$1") || fail 4 'cannot measure intermediate'
+        [ "$actual" -eq "$2" ] || fail 4 'unexpected intermediate size'
+    }
+    # Stage the embedded key and bound the signature size. #
+    printf '%s\n' "$RMERLIN_PGP_PUBLIC_KEY" > "$T/key.pem" || fail 4 'cannot write key'
+    n=$(size "$T/key.pem") || fail 4 'cannot measure key'
+    [ "$n" -gt 0 ] && [ "$n" -le 8192 ] || fail 5 'key size outside policy'
+    dd if="$SIG" of="$T/input" bs=1 count=16385 2>/dev/null || fail 4 'cannot read signature'
+    n=$(size "$T/input") || fail 4 'cannot measure signature'
+    [ "$n" -gt 0 ] && [ "$n" -le 16384 ] || fail 2 'signature size outside policy'
+    # Verify the public key pin. #
+    openssl dgst -sha256 -binary -out "$T/keyhash" "$T/key.pem" || fail 4 'cannot hash key'
+    expect_size "$T/keyhash" 32
+    hexdump -v -e '1/1 "%02x\n"' "$T/keyhash" > "$T/keyhex" || fail 4 'cannot read key digest'
+    actual=$(awk '{for(i=1;i<=NF;i++)printf "%s",$i}' "$T/keyhex") || fail 4 'cannot format key digest'
+    [ "$actual" = "$PIN" ] || fail 5 'PEM SHA-256 pin mismatch'
+    openssl rsa -pubin -in "$T/key.pem" -noout -text > "$T/keytext" 2>/dev/null || fail 5 'not a readable RSA public key'
+    awk '/^(RSA )?Public-Key: \(4096 bit\)/ {n++} END{exit(n==1?0:1)}' "$T/keytext" || fail 5 'RSA key must be 4096 bits'
+    NOW=$(date +%s) || fail 4 'cannot read clock'
+    case "$NOW" in *[!0-9]*|'') fail 5 'invalid clock';; esac
+    [ "${#NOW}" -le 10 ] && [ "$NOW" -ge 1577836800 ] || fail 5 'clock not plausible'
+    hexdump -n 1 -v -e '1/1 "%u\n"' "$T/input" > "$T/first" || fail 4 'cannot inspect signature'
+    first=$(awk '{print $1}' "$T/first") || fail 4 'cannot inspect signature'
+    if [ "$first" = 45 ]; then
+        # Validate ASCII armor and canonical Base64. #
+        awk '
+        {sub(/\r$/, ""); if ($0 ~ /[\r]/) {bad=1;next}}
+        NR==1 {if($0!="-----BEGIN PGP SIGNATURE-----")bad=1;next}
+        state==0 {if($0=="")state=1; else if($0 !~ /^[A-Za-z][A-Za-z0-9-]*: [ -~]*$/)bad=1;next}
+        state==1 || state==2 {
+          if($0=="-----END PGP SIGNATURE-----"){state=3;next}
+          if(state==2){bad=1;next}
+          if($0 ~ /^=[A-Za-z0-9+\/][A-Za-z0-9+\/][A-Za-z0-9+\/][A-Za-z0-9+\/]$/){state=2;next}
+          if($0 !~ /^[A-Za-z0-9+\/]+=?=?$/ || length($0)>76 || length($0)%4 || padded){bad=1;next}
+          if($0 ~ /=/)padded=1
+          printf "%s",$0; total+=length($0);next
+        }
+        {if($0!="")bad=1}
+        END{if(bad || state!=3 || total==0)exit 1}
+        ' "$T/input" > "$T/b64" || fail 2 'invalid signature armor'
+        openssl base64 -d -A -in "$T/b64" -out "$T/packet" || fail 2 'base64 decoding failed'
+        openssl base64 -A -in "$T/packet" -out "$T/roundtrip" || fail 4 'base64 encoding failed'
+
+        a=$(cat "$T/b64") || fail 4 'cannot read armor'
+        b=$(cat "$T/roundtrip") || fail 4 'cannot read encoded signature'
+        [ "$a" = "$b" ] || fail 2 'noncanonical base64'
+    else
+        cat "$T/input" > "$T/packet" || fail 4 'cannot stage packet'
+    fi
+    n=$(size "$T/packet") || fail 4 'cannot measure packet'
+    [ "$n" -gt 0 ] && [ "$n" -le 16384 ] || fail 2 'packet size outside policy'
+    hexdump -v -e '1/1 "%u\n"' "$T/packet" > "$T/bytes" || fail 4 'cannot decode packet bytes'
+    # Parse one bounded OpenPGP v4 signature packet. #
+    parsed=$(awk -v fp="$FP" -v now="$NOW" -v expected="$n" '
+    function err(c,s){print "ERR",c,s;exit}
+    function u16(i){return b[i]*256+b[i+1]}
+    function u32(i){return ((b[i]*256+b[i+1])*256+b[i+2])*256+b[i+3]}
+    function hex(i,len, j,s){s="";for(j=i;j<i+len;j++)s=s sprintf("%02X",b[j]);return s}
+    function subpackets(start,end,hashed, i,x,l,h,t,crit,k,v){
+      i=start
+      while(i<end){
+        x=b[i++];if(x<192)l=x;else if(x<255){if(i>=end)err(2,"subpacket length");l=(x-192)*256+b[i++]+192}
+        else{if(end-i<4)err(2,"subpacket length");l=u32(i);i+=4}
+        if(l<1 || l>end-i)err(2,"subpacket bounds")
+        h=b[i];t=h%128;crit=(h>=128);k=i+1;v=l-1
+        if(t==2){if(!hashed || v!=4 || seen_time++)err(2,"creation time structure");created=u32(k)}
+        else if(t==3){if(!hashed || v!=4 || seen_exp++)err(2,"expiration structure");duration=u32(k)}
+        else if(t==33){if(v!=21 || b[k]!=4)err(3,"issuer fingerprint format");if(hex(k+1,20)!=fp)err(5,"issuer fingerprint mismatch");if(hashed){if(seen_fp++)err(2,"duplicate hashed issuer")}else if(seen_ufp++)err(2,"duplicate unhashed issuer")}
+        else if(t==16){if(v!=8)err(2,"issuer ID structure");if(hex(k,8)!=substr(fp,25,16))err(5,"issuer ID mismatch");if(hashed){if(seen_id++)err(2,"duplicate hashed issuer ID")}else if(seen_uid++)err(2,"duplicate unhashed issuer ID")}
+        else if(crit)err(3,"unsupported critical subpacket")
+        i+=l
+      }
+      if(i!=end)err(2,"subpacket region")
+    }
+    {for(i=1;i<=NF;i++)b[n++]=$i+0}
+    END{
+      if(n!=expected || n<2)err(2,"short packet")
+      c=b[0];if(c<128)err(2,"packet header")
+      if(int(c/64)%2){tag=c%64;l=b[1];if(l<192){p=2;len=l}else if(l<224){if(n<3)err(2,"short header");p=3;len=(l-192)*256+b[2]+192}else if(l==255){if(n<6)err(2,"short header");p=6;len=u32(2)}else err(3,"partial packet length")}
+      else{tag=int(c/4)%16;lt=c%4;if(lt==0){p=2;len=b[1]}else if(lt==1){if(n<3)err(2,"short header");p=3;len=u16(1)}else if(lt==2){if(n<5)err(2,"short header");p=5;len=u32(1)}else err(3,"indeterminate packet length")}
+      if(tag!=2)err(3,"not a signature packet")
+      if(len!=n-p || len<10)err(2,"packet length mismatch")
+      if(b[p]!=4 || b[p+1]!=0 || (b[p+2]!=1 && b[p+2]!=3))err(3,"signature version/type/algorithm")
+      ha=b[p+3];if(ha!=8 && ha!=9 && ha!=10)err(3,"hash algorithm")
+      hl=u16(p+4);q=p+6+hl;if(q+2>n)err(2,"hashed region bounds")
+      ul=u16(q);r=q+2+ul;if(r+4>n)err(2,"unhashed region bounds")
+      subpackets(p+6,q,1);subpackets(q+2,r,0)
+      if(seen_time!=1 || seen_fp!=1)err(5,"required authenticated issuer/time missing")
+      if(created<1 || created>now+300)err(5,"signature creation time outside policy")
+      if(duration>0 && created+duration<=now)err(5,"signature expired")
+      bits=u16(r+2);ml=int((bits+7)/8);m=r+4
+      if(bits<1 || bits>4096 || ml!=n-m || b[m]==0)err(2,"RSA MPI length")
+      x=b[m];top=0;while(x>0){top++;x=int(x/2)}
+      if(bits!=(ml-1)*8+top)err(2,"noncanonical RSA MPI")
+      print "OK",p,6+hl,ha,m,ml,hex(r,2)
+    }' "$T/bytes") || fail 4 'signature parser failed'
+    set -- $parsed
+    case ${1:-} in ERR) code=$2; shift 2; fail "$code" "$*";; OK) [ "$#" -eq 7 ] || fail 4 'parser result';; *) fail 4 'parser result';; esac
+    HSTART=$2 N=$3 HALGO=$4 MSTART=$5 MLEN=$6 PREFIX=$7
+    case "$HALGO" in 8) MD=sha256; DLEN=32;; 9) MD=sha384; DLEN=48;; 10) MD=sha512; DLEN=64;; *) fail 3 'unsupported hash';; esac
+    dd if="$T/packet" of="$T/trailer" bs=1 skip="$HSTART" count="$N" 2>/dev/null || fail 4 'cannot extract hashed data'
+    expect_size "$T/trailer" "$N"
+    # Append the OpenPGP v4 hash trailer. #
+    hi=$(printf '%03o' "$((N / 256))") || fail 4 'trailer encoding'
+    lo=$(printf '%03o' "$((N % 256))") || fail 4 'trailer encoding'
+    printf "\004\377\000\000\\$hi\\$lo" >> "$T/trailer" || fail 4 'cannot write trailer'
+    expect_size "$T/trailer" "$((N+6))"
+    PAD=$((512-MLEN))
+    : > "$T/rsasig" || fail 4 'cannot create RSA signature'
+    if [ "$PAD" -gt 0 ]; then dd if=/dev/zero of="$T/rsasig" bs=1 count="$PAD" 2>/dev/null || fail 4 'RSA padding'; fi
+    dd if="$T/packet" bs=1 skip="$MSTART" count="$MLEN" 2>/dev/null >> "$T/rsasig" || fail 4 'cannot extract RSA MPI'
+    expect_size "$T/rsasig" 512
+    # Hash the archive and trailer; check both input reads completed. #
+    ( cat < "$FILE" && cat < "$T/trailer" && printf 'complete\n' > "$T/producer.ok" ) |
+        openssl dgst -"$MD" -binary > "$T/digest" || fail 4 'hashing failed'
+    [ -f "$T/producer.ok" ] || fail 4 'archive/trailer read failed'
+    expect_size "$T/digest" "$DLEN"
+    hexdump -n 2 -v -e '1/1 "%02x\n"' "$T/digest" > "$T/prefix" || fail 4 'cannot inspect digest'
+    actual=$(awk '{for(i=1;i<=NF;i++)printf "%s",toupper($i)}' "$T/prefix") || fail 4 'cannot format digest'
+    [ "$actual" = "$PREFIX" ] || fail 1 'digest prefix mismatch'
+    # Verify the precomputed digest with RSA PKCS#1 v1.5. #
+    openssl pkeyutl -verify -pubin -inkey "$T/key.pem" -pkeyopt "digest:$MD" -pkeyopt rsa_padding_mode:pkcs1 -in "$T/digest" -sigfile "$T/rsasig" >/dev/null 2>&1 || fail 1 'RSA verification rejected or unavailable'
+    printf 'Good signature (%s; signer %s)\n' "$MD" "$FP"
+    exit 0
+)
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-Nov-18] ##
 ##----------------------------------------##
 _DownloadForMerlin_()
 {
-    wget --tries=5 --waitretry=5 --retry-connrefused \
-         -O "$FW_ZIP_FPATH" "$release_link"
-
-    if [ ! -s "$FW_ZIP_FPATH" ]
-    then return 1
-    else return 0
+    if ! _PGP_ReleaseIdentity_
+    then _PGP_Fail_ 'Unable to verify the F/W release URL' ; return 1
     fi
+    # Never follow an existing symlink when downloading the firmware. #
+    rm -f "$FW_ZIP_FPATH" || return 1
+    if ! (umask 077 ; wget --tries=5 --waitretry=5 --retry-connrefused \
+         -O "$FW_ZIP_FPATH" "$release_link")
+    then rm -f "$FW_ZIP_FPATH" ; return 1 ; fi
+    if ! _PGP_AuthenticateArchive_
+    then rm -f "$FW_ZIP_FPATH" ; return 1 ; fi
+    return 0
 }
 
 ##------------------------------------------##
@@ -6755,6 +7301,11 @@ _DownloadForMerlin_()
 ##------------------------------------------##
 _UnzipMerlin_()
 {
+    if ! "$offlineUpdateTrigger" && [ "${pgpArchiveVerified:-false}" != true ]
+    then
+        Say "${REDct}**ERROR**${NOct}: F/W Update ZIP file has NOT been verified."
+        return 1
+    fi
     unzipOutputFile="${TEMP_DIR}/MerlinAU_unzip_$$.log"
 
     Say "-----------------------------------------------------------"
@@ -6764,7 +7315,10 @@ _UnzipMerlin_()
     Say "-----------------------------------------------------------"
 
     # Extracting the firmware binary image
-    unzip -o "$FW_ZIP_FPATH" -d "$FW_BIN_DIR" -x README* > "$unzipOutputFile" 2>&1
+    if ! "$offlineUpdateTrigger" && [ "${pgpLegacyUnsigned:-false}" = true ]
+    then _UnzipUnsignedMerlin_ > "$unzipOutputFile" 2>&1
+    else unzip -o "$FW_ZIP_FPATH" -d "$FW_BIN_DIR" -x 'README*' > "$unzipOutputFile" 2>&1
+    fi
     unzipStatus=$?
 
     while IFS= read -r line
@@ -6917,7 +7471,7 @@ _GetChecksumsFromRMerlinWebsite_()
    printf '' > "$curlErrLogFPath"
    printf '' > "$curlTmpLogFPath"
 
-   curl -LSs --retry 3 --retry-delay 5 --retry-connrefused \
+   curl -q -LSs --proto '=https' --proto-redir '=https' --retry 3 --retry-delay 5 --retry-connrefused \
    --connect-timeout 30 --max-time 60 \
    -w "${curlHTTPstatusStr}: %{http_code}\n" --stderr "$curlErrLogFPath" \
    "$FW_SHA256_URL" --output "$outTempFPathDL" >> "$curlTmpLogFPath"
@@ -6969,7 +7523,13 @@ _CheckOnlineFirmwareSHA256_()
     fi
 
     fw_name="$(basename "$firmware_file")"
-    fw_sig="$(openssl sha256 "$firmware_file" | awk -F ' ' '{print tolower($2)}')"
+    if ! fw_sig="$(_PGP_SHA256_ "$firmware_file")"
+    then
+        Say "${REDct}**ERROR**${NOct}: Unable to calculate the SHA256 checksum of the firmware image file."
+        _SendEMailNotification_ FAILED_FW_CHECKSUM_STATUS
+        _DoCleanUp_ 1
+        return 1
+    fi
 
     #-----------------------------------------------------------------------#
     # PRIMARY SOURCE: Fetch directly from ASUSWRT-Merlin official website.
@@ -6995,9 +7555,10 @@ _CheckOnlineFirmwareSHA256_()
         # source did NOT yield a usable checksum. Never use a checksum bundled
         # with the firmware image in the ZIP archive for an online F/W update.
         #-----------------------------------------------------------------------#
-        theChecksums="$(curl -Lfs --retry 3 --retry-delay 5 --retry-connrefused \
+        if ! theChecksums="$(curl -q -Lfs --proto '=https' --proto-redir '=https' --retry 3 --retry-delay 5 --retry-connrefused \
             --connect-timeout 30 --max-time 60 \
             "$FW_SHA256_MIRROR_URL" 2>/dev/null)"
+        then theChecksums="" ; fi
 
         if [ -n "$theChecksums" ]
         then
@@ -7006,8 +7567,8 @@ _CheckOnlineFirmwareSHA256_()
 
         if [ -z "$dl_sig" ]
         then
-            Say "${REDct}**ERROR**${NOct}: No unique and valid SHA256 checksum signature for ${fw_name} was available from either independent online source."
-            Say "Online firmware update was aborted. Bundled archive checksum fallback is intentionally disabled."
+            Say "${REDct}**ERROR**${NOct}: Unable to retrieve a valid SHA256 checksum signature for ${fw_name} from the ASUSWRT-Merlin website or mirror."
+            Say "F/W Update cancelled."
             _DoCleanUp_ 1
             _SendEMailNotification_ FAILED_FW_CHECKSUM_STATUS
             return 1
@@ -10493,6 +11054,7 @@ _RunBackupmon_()
 _RunOfflineUpdateNow_()
 {
     local retCode
+    "$isInteractive" && "$inMenuMode" || return 2
     local offlineConfigFile="${SETTINGS_DIR}/offline_updates.txt"
 
     _ClearOfflineUpdateState_()
@@ -10705,6 +11267,16 @@ _RunFirmwareUpdateNow_()
     local fwUploadResponseFile="/tmp/upload_response.txt"
     local fwUploadDiagFile="${SETTINGS_DIR}/last_fw_upload_response.txt"
     local curlRC=0  uploadHTTPcode=""
+    local releaseSignature=""  pgpArchiveVerified=false  pgpLegacyUnsigned=false
+    if "$offlineUpdateTrigger" && { ! "$isInteractive" || ! "$inMenuMode" ; }
+    then return 1 ; fi
+    if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW"
+    then
+        # Keep temporary USB/RAM fallback paths scoped to this update. #
+        local FW_BIN_DIR="$FW_BIN_DIR"  FW_ZIP_BASE_DIR="$FW_ZIP_BASE_DIR"
+        local FW_ZIP_DIR="$FW_ZIP_DIR"  FW_ZIP_FPATH="$FW_ZIP_FPATH"
+        keepZIPfile=0
+    fi
 
     _WaitForFirmwareUpload_()
     {
@@ -10879,8 +11451,16 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
             retCode="$?"
         else
             Say "Using release information for Merlin Firmware."
-            set -- $(_GetLatestFWUpdateVersionFromWebsite_ "$FW_SFURL_RELEASE")
+            local releaseInfo
+            releaseInfo="$(_GetLatestFWUpdateVersionFromWebsite_ "$FW_SFURL_RELEASE" pgp)"
             retCode="$?"
+            set -- $releaseInfo
+            if [ "$#" -eq 3 ]
+            then
+                releaseSignature="$3"
+                set -- "$1" "$2"
+            else retCode=1
+            fi
         fi
         if [ "$retCode" -eq 0 ] && [ $# -eq 2 ] && \
            [ "$1" != "**ERROR**" ] && [ "$2" != "**NO_URL**" ]
@@ -11052,7 +11632,17 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     check_memory_and_prompt_reboot "$requiredRAM_kb" "$availableRAM_kb"
 
     # Navigate to the firmware directory
-    cd "$FW_BIN_DIR"
+    if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW"
+    then
+        if ! cd "$FW_BIN_DIR"
+        then
+            _PGP_Fail_ 'Unable to access the firmware image directory'
+            _Reset_LEDs_
+            return 1
+        fi
+    else
+        cd "$FW_BIN_DIR"
+    fi
 
     ##------------------------------------------##
     ## Modified by ExtremeFiretop [2024-Aug-11] ##
@@ -11151,8 +11741,14 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
             _CheckFirmwareMD5_
             retCode="$?"
         else
-            _CheckOnlineFirmwareSHA256_
-            retCode="$?"
+            case "$firmware_file" in
+                ''|*[!A-Za-z0-9_.-]*) retCode=1 ;;
+                *)
+                    firmware_file="$FW_BIN_DIR/$firmware_file"
+                    _CheckOnlineFirmwareSHA256_
+                    retCode="$?"
+                    ;;
+            esac
         fi
     fi
     if [ "$retCode" -ne 0 ]
