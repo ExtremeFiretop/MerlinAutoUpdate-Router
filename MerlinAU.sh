@@ -3177,7 +3177,6 @@ _DownloadReleaseScriptAsset_()
 
    local assetKind="$1"  releaseVersion="$2"  destFilePath="$3"
    local assetName  releaseBaseURL  tempScriptPath
-   local downloadedKind
 
    case "$assetKind" in
        install) assetName="$RELEASE_INSTALL_ASSET" ;;
@@ -3195,8 +3194,6 @@ _DownloadReleaseScriptAsset_()
        rm -f "$tempScriptPath"
        return 1
    fi
-
-   downloadedKind="$(grep -m1 '^readonly RELEASE_ASSET_KIND=' "$tempScriptPath" | cut -d'"' -f2)"
 
    if ! mv -f "$tempScriptPath" "$destFilePath"
    then
