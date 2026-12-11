@@ -50,6 +50,28 @@ readonly FW_GITURL_RELEASE_3006="https://api.github.com/repos/Asuswrt-Merlin/asu
 readonly FW_SHA256_URL="https://www.asuswrt-merlin.net/download"
 readonly FW_SHA256_MIRROR_URL="https://fwupdate.asuswrt-merlin.net/sha256sums-ng.txt"
 
+# RMerlin PGP Signing Key Info #
+readonly RMERLIN_PGP_KEY_STATE="active"
+readonly RMERLIN_PGP_KEY_CREATED="1796746043"
+readonly RMERLIN_PGP_KEY_EXPIRES="0"
+readonly RMERLIN_PGP_FINGERPRINT="D23F7FBF90A6F88DC0E8B69CCD2CD32D0C0E77AE"
+readonly RMERLIN_PGP_KEY_SHA256="87471ad15b2749848e2b8dff07b1c2f1e8d2279577c180be638d75b5fa697b4d"
+readonly PGP_VERIFIER_SHA256="31f4462bd2d9c87fb23fe0b092da2f9db0a2d643ced0cc7f5bfbc97c580d103d"
+readonly RMERLIN_PGP_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAvTxIFpnQGNF3GcCyqkFx
+oDdSL5l0A83wiynAkGYAQX/sJRP55nzJC29XjTIBMsoauthJ6Cny3wHA/fYHvrYY
+tttm297TX3YrrUERg0Sdvbx6LbK9ZT9GK8LtldADXbq72qe7cbiuf0qhXwUA4Q3j
+u/V9zRnnUkJDf+ggq7E+4o1sAR9ojE6CyzmqK9rHwJ2zoy7fOlmRb2JZZ5/UZYiW
+n6K7w1JrbAuB8Gkw/5cCQv3IPf+Rr3jXJtgTKv6mUkMFA0RdGUl/4EQC3LUV13aL
+nGtwyvEJpqy6P8AfOwbUB8DpC+Cuwu/93SngB3JQHFqcLtItPEvnS8HMKsLt8Ruv
+f0dACtR27tSHgoOwyr4s7bniSYRzJwpx4iGuHFIz8FGQOfmrUZRExEFp14YgpgJm
+2DwzGxJ5RksOZZ4ZeASBGaglLEZayB27VaBWRTEObeEFUMDeFR+3IAl8nOEMv44G
+5GDoixZku4BDvyMzC9rD07TG7Gp7/K78ion3KTj9DtpUA41d+Y3b4TrZSCtEDnqA
+l85rpaZO8GH3ko3Y0eMD2Mrm7Gdq2kiduEN6eyn3bzlZ/XGmxCRq3h1Zyv9oeubc
+SS3I9fGGIV3gChiB9OA5P+ttgFP5hPEmAXrU2rZgIEpsNrTCaYOyZvmB4sQtHjN8
+JUplYnqxWk9yKSiggMZTZoUCAwEAAQ==
+-----END PUBLIC KEY-----'
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-May-31] ##
 ##----------------------------------------##
@@ -4096,9 +4118,9 @@ _CreateEMailContent_()
        FAILED_FW_PGP_STATUS)
            emailBodyTitle="**ERROR**"
            {
-             echo "Online firmware archive authentication failed for version <b>${fwNewUpdateVersion}</b> on the <b>${MODEL_ID}</b> router."
-             echo "The update was cancelled; no checksum-only fallback was attempted."
-             echo "Check the MerlinAU firmware update log for details and install any trusted MerlinAU signing-key policy update before retrying."
+             echo "Unable to verify the F/W Update ZIP file for version <b>${fwNewUpdateVersion}</b> on the <b>${MODEL_ID}</b> router."
+             echo "Flashing the F/W Update on the <b>${MODEL_ID}</b> router is now cancelled."
+             printf "\nPlease check the MerlinAU log for details.\n"
            } > "$tempEMailBodyMsg"
            ;;
        FAILED_FW_CHECKSUM_STATUS)
@@ -6902,7 +6924,7 @@ _PGP_Cleanup_()
 
 _PGP_Fail_()
 {
-    Say "${REDct}**ERROR**${NOct}: Online firmware authentication failed: $1. Update cancelled."
+    Say "${REDct}**ERROR**${NOct}: $1. F/W Update cancelled."
     _SendEMailNotification_ FAILED_FW_PGP_STATUS
     return 1
 }
@@ -6968,6 +6990,7 @@ _PGP_FetchSidecar_()
     export PATH
     umask 077
     side="$pgpZipStage/firmware.asc"
+    err="$pgpZipStage/firmware.asc.err"
     url="$release_link.asc/download"
 
     # Bound disk use even on older curl builds. #
@@ -6976,7 +6999,7 @@ _PGP_FetchSidecar_()
         curl -q -fLsS --proto '=https' --proto-redir '=https' \
             --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 60 \
             --max-filesize 16384 -o "$side" -w '%{http_code} %{url_effective}' "$url"
-    ) )"
+    ) 2> "$err" )"
     then rc=0
     else rc=$?
     fi
@@ -6991,7 +7014,11 @@ _PGP_FetchSidecar_()
         # Older curl may return 63 for a large 404 error page. #
         "22:404 $url"|"22:404 $release_link.asc"|"63:404 $url"|"63:404 $release_link.asc")
             rm -f "$side" || exit 1
-            _PGP_ConfirmLegacyAbsence_ || exit 1
+            if ! _PGP_ConfirmLegacyAbsence_
+            then
+                cat "$err" >&2
+                exit 1
+            fi
             printf '%s\n' absent
             ;;
         *)
@@ -7004,7 +7031,8 @@ _PGP_FetchSidecar_()
                 "$status $url"|"$status $release_link.asc") official=yes ;;
                 *) official=no ;;
             esac
-            printf 'PGP sidecar GET rejected: curl=%s HTTP=%s exact-official-url=%s\n' "$rc" "$status" "$official" >&2
+            cat "$err" >&2
+            printf 'Unable to download the PGP signature file [curl: %s, HTTP Status Code: %s, Official URL: %s]\n' "$rc" "$status" "$official" >&2
             exit 1
             ;;
     esac
@@ -7014,7 +7042,7 @@ _PGP_StageOnline_()
 {
     if ! _PGP_ReleaseIdentity_
     then
-        _PGP_Fail_ 'unexpected release identity'
+        _PGP_Fail_ 'Unable to verify the F/W release URL'
         return 1
     fi
     pgpOriginalZip="$FW_ZIP_FPATH"
@@ -7022,18 +7050,18 @@ _PGP_StageOnline_()
     if ! _PGP_ClearAbandonedStages_ "$FW_ZIP_DIR" || \
        ! _PGP_ClearAbandonedStages_ "$FW_BIN_DIR"
     then
-        _PGP_Fail_ 'unsafe storage or abandoned staging cleanup failed'
+        _PGP_Fail_ 'Unable to prepare the F/W Update directory'
         return 1
     fi
 
     if ! pgpZipStage="$(_PGP_PrivateDir_ "$FW_ZIP_DIR")"
     then
-        _PGP_Fail_ 'cannot create private ZIP staging directory'
+        _PGP_Fail_ 'Unable to create the F/W Update ZIP directory'
         return 1
     fi
     if ! pgpBinStage="$(_PGP_PrivateDir_ "$FW_BIN_DIR")"
     then
-        _PGP_Fail_ 'cannot create private image staging directory'
+        _PGP_Fail_ 'Unable to create the firmware image directory'
         return 1
     fi
     pgpOriginalZip="${pgpZipStage%/*}/${pgpOriginalZip##*/}"
@@ -7050,16 +7078,16 @@ _PGP_AuthenticateArchive_()
 
     if [ ! -f "$FW_ZIP_FPATH" ] || [ ! -s "$FW_ZIP_FPATH" ] || [ -L "$FW_ZIP_FPATH" ]
     then
-        _PGP_Fail_ 'archive missing or unsafe'
+        _PGP_Fail_ 'F/W Update ZIP file NOT found or invalid'
         return 1
     fi
     state="$(_PGP_FetchSidecar_)" || state=error
     if ! decision="$(_PGP_GetDecision_ rmerlin online "$release_version" "$state" normal)"
     then
         case "$state" in
-            absent) _PGP_Fail_ 'mandatory signature missing' ;;
-            error) _PGP_Fail_ 'signature acquisition failed or absence not established' ;;
-            *) _PGP_Fail_ 'signature policy rejected' ;;
+            absent) _PGP_Fail_ 'Required PGP signature file NOT found' ;;
+            error) _PGP_Fail_ 'Unable to retrieve or confirm the PGP signature file' ;;
+            *) _PGP_Fail_ 'PGP signature verification not permitted for this F/W Update' ;;
         esac
         return 1
     fi
@@ -7067,31 +7095,31 @@ _PGP_AuthenticateArchive_()
     # Bind verification to the archive subsequently extracted. #
     if ! pgpArchiveDigest="$(_PGP_SHA256_ "$FW_ZIP_FPATH")"
     then
-        _PGP_Fail_ 'cannot hash staged archive'
+        _PGP_Fail_ 'Unable to calculate the SHA256 checksum of the F/W Update ZIP file'
         return 1
     fi
     case "$decision" in
         VERIFY_PGP)
             if _PGP_RunEmbeddedVerifier_ "$FW_ZIP_FPATH" "$pgpZipStage/firmware.asc"
             then
-                Say 'OpenPGP signature verification passed (pinned RMerlin key). Independent image SHA256 still required.'
+                Say 'PGP signature verification for F/W Update ZIP file passed successfully.'
             else
                 rc=$?
                 case "$rc" in
-                    1) _PGP_Fail_ 'signature does not authenticate archive' ;;
-                    2|3) _PGP_Fail_ 'malformed or unsupported signature' ;;
-                    4|6) _PGP_Fail_ 'verification I/O or native utility failure' ;;
-                    5) _PGP_Fail_ 'signing key or clock rejected by trust policy' ;;
-                    *) _PGP_Fail_ 'unexpected verifier failure' ;;
+                    1) _PGP_Fail_ 'PGP signature verification failed for the F/W Update ZIP file' ;;
+                    2|3) _PGP_Fail_ 'Invalid or unsupported PGP signature file' ;;
+                    4|6) _PGP_Fail_ 'Unable to verify the PGP signature file' ;;
+                    5) _PGP_Fail_ 'Invalid PGP signing key or router date/time' ;;
+                    *) _PGP_Fail_ 'Unexpected PGP signature verification error' ;;
                 esac
                 return 1
             fi
             ;;
         CHECK_INDEPENDENT_SHA256)
-            Say 'Legacy online release: official sidecar absence established. Independent image SHA256 required.'
+            Say 'No PGP signature file available for this older F/W version. Continuing with SHA256 checksum verification.'
             ;;
         *)
-            _PGP_Fail_ 'unexpected verification decision'
+            _PGP_Fail_ 'Unable to determine the PGP signature verification requirements'
             return 1
             ;;
     esac
@@ -7287,7 +7315,7 @@ _PGP_GetDecision_()
     esac
 )
 
-# Keep the embedded verifier and trust policy byte-for-byte intact. #
+# Embedded PGP verifier and trusted signing key policy #
 _PGP_RunEmbeddedVerifier_()
 (
     PATH=/bin:/usr/bin:/sbin:/usr/sbin
@@ -7460,7 +7488,8 @@ openssl pkeyutl -verify -pubin -inkey "$T/key.pem" -pkeyopt "digest:$MD" -pkeyop
 printf 'Good signature (%s; signer %s)\n' "$MD" "$FP"
 exit 0
 MERLINAU_EMBEDDED_VERIFIER_011
-    cat > "$bundle/verify-trusted.sh" <<'MERLINAU_EMBEDDED_TRUST_14' || exit 4
+    {
+    cat <<'MERLINAU_TRUST_HEAD' || exit 4
 #!/bin/sh
 # PGP-14 standalone policy candidate; not a firmware updater.
 # Trusted caller must protect this bundle and all firmware staging inputs.
@@ -7477,11 +7506,13 @@ archive=$2
 signature=$3
 case "$publisher" in
     rmerlin)
-        key_state=active
-        key_created=1796746043
-        key_expires=0
-        fingerprint=D23F7FBF90A6F88DC0E8B69CCD2CD32D0C0E77AE
-        pin=87471ad15b2749848e2b8dff07b1c2f1e8d2279577c180be638d75b5fa697b4d
+MERLINAU_TRUST_HEAD
+    printf '        key_state=%s\n' "$RMERLIN_PGP_KEY_STATE" || exit 4
+    printf '        key_created=%s\n' "$RMERLIN_PGP_KEY_CREATED" || exit 4
+    printf '        key_expires=%s\n' "$RMERLIN_PGP_KEY_EXPIRES" || exit 4
+    printf '        fingerprint=%s\n' "$RMERLIN_PGP_FINGERPRINT" || exit 4
+    printf '        pin=%s\n' "$RMERLIN_PGP_KEY_SHA256" || exit 4
+    cat <<'MERLINAU_TRUST_POLICY' || exit 4
         ;;
     gnuton) fail 5 'GNUton signing key not provisioned; no PGP trust established' ;;
     *) fail 5 'unknown firmware publisher' ;;
@@ -7503,7 +7534,9 @@ bundle=$(CDPATH= cd -P -- "$bundle" && pwd -P) || fail 4 'cannot locate trusted 
 verifier=$bundle/pgpverify.sh
 [ -f "$verifier" ] && [ -r "$verifier" ] || fail 4 'bundled verifier missing'
 # Detect accidental or unprivileged alteration of the trusted companion file.
-verifier_pin=31f4462bd2d9c87fb23fe0b092da2f9db0a2d643ced0cc7f5bfbc97c580d103d
+MERLINAU_TRUST_POLICY
+    printf 'verifier_pin=%s\n' "$PGP_VERIFIER_SHA256" || exit 4
+    cat <<'MERLINAU_TRUST_KEY_SETUP' || exit 4
 hash=$(openssl dgst -sha256 "$verifier") || fail 4 'cannot hash bundled verifier'
 [ "${hash##* }" = "$verifier_pin" ] || fail 5 'bundled verifier hash mismatch'
 # Exclusive private directory, no persistent or downloaded public key file.
@@ -7519,20 +7552,9 @@ trap 'exit 4' HUP INT QUIT TERM
 case "$publisher" in
 rmerlin)
 cat > "$T/key.pem" <<'MERLINAU_PINNED_PEM' || fail 4 'cannot stage pinned key'
------BEGIN PUBLIC KEY-----
-MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAvTxIFpnQGNF3GcCyqkFx
-oDdSL5l0A83wiynAkGYAQX/sJRP55nzJC29XjTIBMsoauthJ6Cny3wHA/fYHvrYY
-tttm297TX3YrrUERg0Sdvbx6LbK9ZT9GK8LtldADXbq72qe7cbiuf0qhXwUA4Q3j
-u/V9zRnnUkJDf+ggq7E+4o1sAR9ojE6CyzmqK9rHwJ2zoy7fOlmRb2JZZ5/UZYiW
-n6K7w1JrbAuB8Gkw/5cCQv3IPf+Rr3jXJtgTKv6mUkMFA0RdGUl/4EQC3LUV13aL
-nGtwyvEJpqy6P8AfOwbUB8DpC+Cuwu/93SngB3JQHFqcLtItPEvnS8HMKsLt8Ruv
-f0dACtR27tSHgoOwyr4s7bniSYRzJwpx4iGuHFIz8FGQOfmrUZRExEFp14YgpgJm
-2DwzGxJ5RksOZZ4ZeASBGaglLEZayB27VaBWRTEObeEFUMDeFR+3IAl8nOEMv44G
-5GDoixZku4BDvyMzC9rD07TG7Gp7/K78ion3KTj9DtpUA41d+Y3b4TrZSCtEDnqA
-l85rpaZO8GH3ko3Y0eMD2Mrm7Gdq2kiduEN6eyn3bzlZ/XGmxCRq3h1Zyv9oeubc
-SS3I9fGGIV3gChiB9OA5P+ttgFP5hPEmAXrU2rZgIEpsNrTCaYOyZvmB4sQtHjN8
-JUplYnqxWk9yKSiggMZTZoUCAwEAAQ==
------END PUBLIC KEY-----
+MERLINAU_TRUST_KEY_SETUP
+    printf '%s\n' "$RMERLIN_PGP_PUBLIC_KEY" || exit 4
+    cat <<'MERLINAU_TRUST_TAIL' || exit 4
 MERLINAU_PINNED_PEM
 ;;
 *) fail 5 'no embedded signing key for publisher' ;;
@@ -7541,7 +7563,8 @@ esac
 # Never retry with a different publisher or an untrusted key.
 sh "$verifier" "$T/key.pem" "$archive" "$signature" "$pin" "$fingerprint"
 exit "$?"
-MERLINAU_EMBEDDED_TRUST_14
+MERLINAU_TRUST_TAIL
+    } > "$bundle/verify-trusted.sh" || exit 4
     sh "$bundle/verify-trusted.sh" rmerlin "$1" "$2"
 )
 
@@ -7778,7 +7801,7 @@ _CheckOnlineFirmwareSHA256_()
     fw_name="$(basename "$firmware_file")"
     if ! fw_sig="$(_PGP_SHA256_ "$firmware_file")"
     then
-        Say "${REDct}**ERROR**${NOct}: Unable to hash the online firmware image."
+        Say "${REDct}**ERROR**${NOct}: Unable to calculate the SHA256 checksum of the firmware image file."
         _SendEMailNotification_ FAILED_FW_CHECKSUM_STATUS
         _DoCleanUp_ 1
         return 1
@@ -7820,8 +7843,8 @@ _CheckOnlineFirmwareSHA256_()
 
         if [ -z "$dl_sig" ]
         then
-            Say "${REDct}**ERROR**${NOct}: No unique and valid SHA256 checksum signature for ${fw_name} was available from either independent online source."
-            Say "Online firmware update was aborted. Bundled archive checksum fallback is intentionally disabled."
+            Say "${REDct}**ERROR**${NOct}: Unable to retrieve a valid SHA256 checksum signature for ${fw_name} from the ASUSWRT-Merlin website or mirror."
+            Say "F/W Update cancelled."
             _DoCleanUp_ 1
             _SendEMailNotification_ FAILED_FW_CHECKSUM_STATUS
             return 1
@@ -11887,7 +11910,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
         retCode="$?"
         if [ "$retCode" -ne 0 ]
         then
-            Say "${REDct}**ERROR**${NOct}: Online archive extraction rejected. Firmware update cancelled."
+            Say "${REDct}**ERROR**${NOct}: Unable to decompress the verified F/W Update ZIP file. F/W Update cancelled."
             _SendEMailNotification_ FAILED_FW_UNZIP_STATUS
         fi
     fi
@@ -11916,7 +11939,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     then
         if ! cd "$FW_BIN_DIR"
         then
-            _PGP_Fail_ 'private image staging unavailable'
+            _PGP_Fail_ 'Unable to access the firmware image directory'
             _Reset_LEDs_
             return 1
         fi
@@ -12073,7 +12096,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
 
     if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW" && ! _PGP_ValidateUpload_
     then
-        _PGP_Fail_ 'verified image unavailable or changed before flash preparation'
+        _PGP_Fail_ 'Verified firmware image file NOT found or has changed'
         _DoCleanUp_ 1 "$keepZIPfile" "$keepWfile"
         return 1
     fi
@@ -12255,7 +12278,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
         # Recheck the verified image after USB unmount and service preparation. #
         if ! "$offlineUpdateTrigger" && ! "$isGNUtonFW" && ! _PGP_ValidateUpload_
         then
-            _MsgToSysLog_ "**ERROR**: Verified online firmware image changed or is unavailable before upload. Flash cancelled." "$pLogERROR"
+            _MsgToSysLog_ "**ERROR**: Verified firmware image file NOT found or has changed. F/W Update cancelled." "$pLogERROR"
             _ClearFWUpdateGuard_
             _PGP_Cleanup_
             _ReleaseLock_
