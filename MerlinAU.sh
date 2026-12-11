@@ -6786,55 +6786,15 @@ _PGP_PathPermissions_()
         dir:d?????????|file:-?????????) ;;
         *) exit 1 ;;
     esac
-    # ASUSwrt uses writable system directories and USB mount roots. #
     case "$mode" in
-        ?????w????|????????w?)
-            [ "$2" = dir ] && [ "${3:-}" = ancestor ] || exit 1
-            case "$1" in
-                /)
-                    # Older firmware may expose mode 0777 on a read-only root. #
-                    awk '$2 == "/" && $3 != "rootfs" {
-                             count++
-                             readOnly = ($4 ~ /(^|,)ro(,|$)/ && $4 !~ /(^|,)rw(,|$)/)
-                         }
-                         END {exit !(count == 1 && readOnly)}' /proc/mounts || exit 1
-                    ;;
-                /tmp|/tmp/mnt) ;;
-                /tmp/mnt/*)
-                    case "${1#/tmp/mnt/}" in
-                        ''|*/*) exit 1 ;;
-                    esac
-                    PGP_MOUNT_PATH="$1" awk '
-                        $1 ~ /^\/dev\/sd/ {
-                            path = $2
-                            gsub(/\\040/, " ", path)
-                            if (path == ENVIRON["PGP_MOUNT_PATH"]) found = 1
-                        }
-                        END {exit !found}' /proc/mounts || exit 1
-                    ;;
-                *) exit 1 ;;
-            esac
-            ;;
+        ?????w????|????????w?) exit 1 ;;
     esac
-    printf '%s\n' "$mode"
+    exit 0
 )
 
-_PGP_TrustedDir_()
+_PGP_CanonicalDir_()
 (
-    PATH=/bin:/usr/bin:/sbin:/usr/sbin
-    export PATH
-    local parent  path
-
-    parent="$(CDPATH= cd -P -- "$1" && pwd -P)" || exit 1
-    path="$parent"
-    while true
-    do
-        _PGP_PathPermissions_ "$path" dir ancestor >/dev/null || exit 1
-        [ "$path" = / ] && break
-        path="${path%/*}"
-        [ -n "$path" ] || path=/
-    done
-    printf '%s\n' "$parent"
+    CDPATH= cd -P -- "$1" && pwd -P
 )
 
 _PGP_PrivateDir_()
@@ -6842,17 +6802,15 @@ _PGP_PrivateDir_()
     PATH=/bin:/usr/bin:/sbin:/usr/sbin
     export PATH
     umask 077
-    local parent  mode  d  i=0
+    local parent  d  i=0
 
-    parent="$(_PGP_TrustedDir_ "$1")" || exit 1
+    parent="$(_PGP_CanonicalDir_ "$1")" || exit 1
     while [ "$i" -lt 32 ]
     do
         d="${parent%/}/.merlinau-pgp12.$$.$i"
         if mkdir "$d" 2>/dev/null
         then
-            # USB ZIP storage may have fixed, read-only-for-others permissions. #
-            if mode="$(_PGP_PathPermissions_ "$d" dir)" && \
-               { [ "$mode" = drwx------ ] || [ "${2:-}" = archive ] ; }
+            if _PGP_PathPermissions_ "$d" dir
             then
                 printf '%s\n' "$d"
                 exit 0
@@ -6872,7 +6830,7 @@ _PGP_RemoveStage_()
     printf '%s\n' "$name" | grep -Eq '^\.merlinau-pgp12\.[1-9][0-9]{0,9}\.([0-9]|[12][0-9]|3[01])$' || return 1
     [ ! -L "$1" ] || return 1
     [ -e "$1" ] || return 0
-    [ "$(_PGP_TrustedDir_ "$parent")" = "$parent" ] || return 1
+    [ "$(_PGP_CanonicalDir_ "$parent")" = "$parent" ] || return 1
     _PGP_PathPermissions_ "$1" dir >/dev/null || return 1
     rm -rf -- "$1" && [ ! -e "$1" ] && [ ! -L "$1" ]
 }
@@ -6881,7 +6839,7 @@ _PGP_ClearAbandonedStages_()
 {
     [ "${fwupMutexFLock_OK:-false}" = true ] || return 1
     local parent  dir  name  pid
-    parent="$(_PGP_TrustedDir_ "$1")" || return 1
+    parent="$(_PGP_CanonicalDir_ "$1")" || return 1
 
     for dir in "${parent%/}"/.merlinau-pgp12.*
     do
@@ -6984,10 +6942,9 @@ _PGP_ConfirmLegacyAbsence_()
 
     [ "$meta" = "200 $FW_SFURL_RELEASE" ] || exit 1
     [ -f "$listing" ] && [ ! -L "$listing" ] && [ -s "$listing" ] || exit 1
-    _PGP_PathPermissions_ "$listing" file >/dev/null || exit 1
     [ "$(wc -c < "$listing")" -le 8388608 ] || exit 1
     grep -oE '(^|[[:space:]])href="[^"]*"' "$listing" > "$pgpZipStage/release-hrefs" || exit 1
-    _PGP_PathPermissions_ "$pgpZipStage/release-hrefs" file >/dev/null || exit 1
+    [ -f "$pgpZipStage/release-hrefs" ] && [ ! -L "$pgpZipStage/release-hrefs" ] || exit 1
 
     # Confirm the ZIP exists in the official listing without a sidecar. #
     LC_ALL=C awk -v zip="$release_link" '
@@ -7026,7 +6983,6 @@ _PGP_FetchSidecar_()
     case "$rc:$meta" in
         '0:200 https://'* )
             [ -f "$side" ] && [ ! -L "$side" ] && [ -s "$side" ] || exit 1
-            _PGP_PathPermissions_ "$side" file >/dev/null || exit 1
             n="$(wc -c < "$side")" || exit 1
             [ "$n" -le 16384 ] || exit 1
             printf '%s\n' present
@@ -7069,7 +7025,7 @@ _PGP_StageOnline_()
         return 1
     fi
 
-    if ! pgpZipStage="$(_PGP_PrivateDir_ "$FW_ZIP_DIR" archive)"
+    if ! pgpZipStage="$(_PGP_PrivateDir_ "$FW_ZIP_DIR")"
     then
         _PGP_Fail_ 'cannot create private ZIP staging directory'
         return 1
@@ -7157,7 +7113,7 @@ _PGP_ExtractOnline_()
         ulimit -f 64 || exit 1
         LC_ALL=C unzip -l "$FW_ZIP_FPATH" > "$list"
     ) || return 1
-    _PGP_PathPermissions_ "$list" file >/dev/null || return 1
+    [ -f "$list" ] && [ ! -L "$list" ] || return 1
 
     # Accept only bounded, flat archive entries for the selected release. #
     LC_ALL=C awk -v stem="$pgpArchiveStem" '
@@ -7201,7 +7157,7 @@ _PGP_ExtractOnline_()
             if (bad || !header || !columns || !footer || !summary || images < 1 || total > 1073741824) exit 1
         }
     ' "$list" > "$selected" || return 1
-    _PGP_PathPermissions_ "$selected" file >/dev/null || return 1
+    [ -f "$selected" ] && [ ! -L "$selected" ] || return 1
 
     # Extract into our own files, never archive-specified paths. #
     while read -r name size
@@ -7240,8 +7196,8 @@ _PGP_ValidateUpload_()
     [ "${pgpArchiveVerified:-false}" = true ] && [ -n "${pgpImageDigest:-}" ] || return 1
     [ "$firmware_file" = "$pgpImagePath" ] && [ "$firmware_file" = "$pgpBinStage/${firmware_file##*/}" ] || return 1
     [ ! -L "$pgpBinStage" ] && [ ! -L "$firmware_file" ] || return 1
-    [ "$(_PGP_TrustedDir_ "$pgpBinStage")" = "$pgpBinStage" ] || return 1
-    [ "$(_PGP_PathPermissions_ "$pgpBinStage" dir)" = drwx------ ] || return 1
+    [ "$(_PGP_CanonicalDir_ "$pgpBinStage")" = "$pgpBinStage" ] || return 1
+    _PGP_PathPermissions_ "$pgpBinStage" dir >/dev/null || return 1
 
     local actual
     actual="$(_PGP_SHA256_ "$firmware_file")" || return 1
