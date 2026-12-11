@@ -4894,12 +4894,12 @@ _DisableAsusTrendMicroProcesses_()
     then
         Say "Temporarily disabling some Asus/TrendMicro services..."
         "$isInteractive" && printf "Please wait.\n"
+        AsusTrendMicroNVRAMModified=true
         nvram set apps_analysis=0 ; sleep 1
         nvram set bwdpi_db_enable=0 ; sleep 1
         nvram set aae_disable_force=1 ; sleep 1
         nvram set wrs_protect_enable=0 ; sleep 1
         nvram set networkmap_fullscan=2
-        AsusTrendMicroNVRAMModified=true
         AsusTrendMicroProcsDisabled=true
         sleep 2
     fi
@@ -4910,7 +4910,8 @@ _DisableAsusTrendMicroProcesses_()
         if [ "$procNum" -gt 0 ]
         then
             printf "$procName: [$procNum]\n"
-            killall -9 "$procName" && { AsusTrendMicroProcsDisabled=true ; sleep 1 ; }
+            AsusTrendMicroProcsDisabled=true
+            killall -9 "$procName" && sleep 1
         fi
     done
 
