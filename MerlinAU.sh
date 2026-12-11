@@ -6932,7 +6932,7 @@ _PGP_AuthenticateArchive_()
         trap 'rm -rf -- "$pgpWorkDir"' 0
         trap 'exit 1' HUP INT QUIT TERM
         state="$(_PGP_FetchSidecar_ "$pgpWorkDir")" || state=error
-        if ! decision="$(_PGP_GetDecision_ rmerlin online "$release_version" "$state" normal)"
+        if ! decision="$(_PGP_GetDecision_ "$release_version" "$state")"
         then
             case "$state" in
                 absent) _PGP_Fail_ 'Required PGP signature file NOT found' ;;
@@ -7061,29 +7061,15 @@ _UnzipUnsignedMerlin_()
 ##---------------------------------------##
 ## Added by ExtremeFiretop [2026-Dec-09] ##
 ##---------------------------------------##
-# PUBLISHER MODE NORMALIZED_VERSION #
+# NORMALIZED_VERSION #
 _PGP_GetRequirement_()
 (
-    [ "$#" -eq 3 ] || exit 2
-    case "$2" in
-        online|offline) ;;
-        *) exit 2 ;;
-    esac
-    case "$1" in
-        gnuton) printf '%s\n' GNUTON_EXISTING_CHECKSUM; exit 0 ;;
-        rmerlin) ;;
-        *) exit 5 ;;
-    esac
-    if [ "$2" = offline ]
-    then
-        printf '%s\n' MANUAL_OFFLINE_SHA256
-        exit 0
-    fi
+    [ "$#" -eq 1 ] || exit 2
 
     local minVersion  releaseNum  minNum
 
     # Only recognized stable versions can be exempt from PGP verification. #
-    case "$3" in
+    case "$1" in
         *[!0-9.]*|'') printf '%s\n' PGP_REQUIRED; exit 0 ;;
         3004.386.*) minVersion="$RMERLIN_PGP_MIN_FW_386" ;;
         3004.388.*) minVersion="$RMERLIN_PGP_MIN_FW_388" ;;
@@ -7092,51 +7078,28 @@ _PGP_GetRequirement_()
     esac
 
     # Compare without basecode, build suffix or alpha/beta rank. #
-    if printf '%s\n' "$3" | grep -Eq '^[0-9]+[.][0-9]+[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$' && \
-       releaseNum="$(_FWVersionStrToNum_ "${3#*.}" 3)" && \
+    if printf '%s\n' "$1" | grep -Eq '^[0-9]+[.][0-9]+[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$' && \
+       releaseNum="$(_FWVersionStrToNum_ "${1#*.}" 3)" && \
        minNum="$(_FWVersionStrToNum_ "${minVersion#*.}" 3)" && \
        [ "${releaseNum%???}" -lt "${minNum%???}" ]
     then printf '%s\n' LEGACY_ONLINE_SHA256
     else printf '%s\n' PGP_REQUIRED
     fi
 )
-
-# PUBLISHER MODE VERSION SIDECAR_STATE EXECUTION_CONTEXT #
+# NORMALIZED_VERSION SIDECAR_STATE #
 _PGP_GetDecision_()
 (
-    [ "$#" -eq 5 ] || exit 2
+    [ "$#" -eq 2 ] || exit 2
     case "$2" in
-        online|offline) ;;
-        *) exit 2 ;;
-    esac
-    case "$5" in
-        normal|manual-confirmed) ;;
-        *) exit 2 ;;
-    esac
-    case "$2:$5" in
-        online:normal|offline:manual-confirmed) ;;
-        *) exit 5 ;;
-    esac
-    req="$(_PGP_GetRequirement_ "$1" "$2" "$3")" || exit "$?"
-
-    # Only the interactive offline menu grants manual-confirmed. #
-    if [ "$2" = offline ]
-    then
-        case "$req" in
-            MANUAL_OFFLINE_SHA256) printf '%s\n' CHECK_BUNDLED_SHA256 ;;
-            GNUTON_EXISTING_CHECKSUM) printf '%s\n' GNUTON_EXISTING_CHECKSUM ;;
-            *) exit 5 ;;
-        esac
-        exit 0
-    fi
-    case "$4" in
         present|absent|error|not-checked) ;;
         *) exit 2 ;;
     esac
-    case "$req:$4" in
+    local req
+    req="$(_PGP_GetRequirement_ "$1")" || exit "$?"
+
+    case "$req:$2" in
         PGP_REQUIRED:present|LEGACY_ONLINE_SHA256:present) printf '%s\n' VERIFY_PGP ;;
         LEGACY_ONLINE_SHA256:absent) printf '%s\n' CHECK_INDEPENDENT_SHA256 ;;
-        GNUTON_EXISTING_CHECKSUM:absent|GNUTON_EXISTING_CHECKSUM:not-checked) printf '%s\n' GNUTON_EXISTING_CHECKSUM ;;
         *) exit 5 ;;
     esac
 )
