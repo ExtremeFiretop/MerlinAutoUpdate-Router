@@ -50,6 +50,11 @@ readonly FW_GITURL_RELEASE_3006="https://api.github.com/repos/Asuswrt-Merlin/asu
 readonly FW_SHA256_URL="https://www.asuswrt-merlin.net/download"
 readonly FW_SHA256_MIRROR_URL="https://fwupdate.asuswrt-merlin.net/sha256sums-ng.txt"
 
+# RMerlin PGP Minimum F/W Versions #
+readonly RMERLIN_PGP_MIN_FW_386="3004.386.14.3"
+readonly RMERLIN_PGP_MIN_FW_388="3004.388.13.2"
+readonly RMERLIN_PGP_MIN_FW_3006="3006.102.10.0"
+
 # RMerlin PGP Signing Key Info #
 readonly RMERLIN_PGP_KEY_STATE="active"
 readonly RMERLIN_PGP_KEY_CREATED="1796746043"
@@ -7252,24 +7257,25 @@ _PGP_GetRequirement_()
         exit 0
     fi
 
-    # Planned signing boundaries: 3004.388.13_2 and 3006.102.10. #
+    local minVersion  releaseNum  minNum
+
+    # Only recognized stable versions can be exempt from PGP verification. #
     case "$3" in
-        ''|*[!0-9.]*) printf '%s\n' PGP_REQUIRED; exit 0 ;;
+        *[!0-9.]*|'') printf '%s\n' PGP_REQUIRED; exit 0 ;;
+        3004.386.*) minVersion="$RMERLIN_PGP_MIN_FW_386" ;;
+        3004.388.*) minVersion="$RMERLIN_PGP_MIN_FW_388" ;;
+        3006.102.*) minVersion="$RMERLIN_PGP_MIN_FW_3006" ;;
+        *) printf '%s\n' PGP_REQUIRED; exit 0 ;;
     esac
-    LC_ALL=C awk -v v="$3" 'BEGIN {
-        n = split(v, a, "[.]")
-        legacy = 0
-        if (n == 4) {
-            valid = 1
-            for (i = 1; i <= 4; i++) {
-                if (a[i] !~ /^(0|[1-9][0-9]*)$/ || length(a[i]) > 6) valid = 0
-            }
-            if (valid && a[1] == 3004 && a[2] == 386 && (a[3] < 14 || (a[3] == 14 && a[4] <= 2))) legacy = 1
-            if (valid && a[1] == 3004 && a[2] == 388 && (a[3] < 13 || (a[3] == 13 && a[4] <= 1))) legacy = 1
-            if (valid && a[1] == 3006 && a[2] == 102 && a[3] < 10) legacy = 1
-        }
-        print (legacy ? "LEGACY_ONLINE_SHA256" : "PGP_REQUIRED")
-    }'
+
+    # Compare without basecode, build suffix or alpha/beta rank. #
+    if printf '%s\n' "$3" | grep -Eq '^[0-9]+[.][0-9]+[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$' && \
+       releaseNum="$(_FWVersionStrToNum_ "${3#*.}" 3)" && \
+       minNum="$(_FWVersionStrToNum_ "${minVersion#*.}" 3)" && \
+       [ "${releaseNum%???}" -lt "${minNum%???}" ]
+    then printf '%s\n' LEGACY_ONLINE_SHA256
+    else printf '%s\n' PGP_REQUIRED
+    fi
 )
 
 # PUBLISHER MODE VERSION SIDECAR_STATE EXECUTION_CONTEXT #
