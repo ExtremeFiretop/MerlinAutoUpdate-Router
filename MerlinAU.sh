@@ -20,11 +20,11 @@
 set -u
 
 ## Set version for each Production Release ##
-readonly SCRIPT_VERSION=1.7.4
-readonly SCRIPT_VERSTAG="26121116"
+readonly SCRIPT_VERSION=1.7.5
+readonly SCRIPT_VERSTAG="26121122"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
-SCRIPT_BRANCH="master"
+SCRIPT_BRANCH="dev"
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-Jul-03] ##
@@ -12845,7 +12845,7 @@ _ValidatePrivateIPv4Address_()
 }
 
 ##------------------------------------------##
-## Modified by ExtremeFiretop [2026-Sep-24] ##
+## Modified by ExtremeFiretop [2026-Dec-11] ##
 ##------------------------------------------##
 _ProcessMeshNodes_()
 {
@@ -12854,7 +12854,7 @@ _ProcessMeshNodes_()
     fi
     # 'true' to include extra logic, 'false' to exclude #
     local includeExtraLogic="$1"
-    local runID
+    local runID  credsENC
 
     if "$aiMeshNodes_OK"
     then
@@ -12864,6 +12864,14 @@ _ProcessMeshNodes_()
 
         if [ -n "$node_list" ]
         then
+            credsENC="$(Get_Custom_Setting credentials_base64)"
+            if [ -z "$credsENC" ] || [ "$credsENC" = "TBD" ]
+            then
+                _UpdateLoginPswdCheckHelper_ InitPWD
+                Say "${REDct}**ERROR**${NOct}: No login credentials have been saved. Use the Main Menu to save login credentials."
+                return 1
+            fi
+
             # Unique run ID for temp files #
             runID="mesh_$$.$(date +%s)"
 
@@ -12932,12 +12940,16 @@ _ProcessMeshNodes_()
                 then
                     . "$varsFile"
                 else
-                    # keep defaults consistent #
+                    # Default values for specific variables #
                     node_productid="Unreachable"
                     Node_combinedVer="Unreachable"
+                    node_firmver="Unreachable"
+                    node_buildno="Unreachable"
                     node_extendno="Unreachable"
                     node_webs_state_flag=""
                     node_webs_state_info=""
+                    node_lan_hostname="Unreachable"
+                    node_label_mac="Unreachable"
                     NodeGNUtonFW=false
                 fi
 
