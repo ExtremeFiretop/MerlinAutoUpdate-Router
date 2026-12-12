@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Dec-11
+# Last Modified: 2026-Dec-12
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -20,11 +20,11 @@
 set -u
 
 ## Set version for each Production Release ##
-readonly SCRIPT_VERSION=1.7.4
-readonly SCRIPT_VERSTAG="26121116"
+readonly SCRIPT_VERSION=1.7.5
+readonly SCRIPT_VERSTAG="26121217"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
-SCRIPT_BRANCH="master"
+SCRIPT_BRANCH="dev"
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-Jul-03] ##
@@ -4997,7 +4997,7 @@ _RestoreLowMemoryState_()
     then
         if ! _EntwareServicesHandler_ start
         then
-            Say "${YLWct}*WARNING*${NOct}: Entware service restart did not complete within the allowed time."
+            Say "${YLWct}*WARNING*${NOct}: Entware service restart failed."
         fi
         LowMemoryEntwareStopped=false
     fi
@@ -5169,7 +5169,7 @@ check_memory_and_prompt_reboot()
                 fi
                 if ! _EntwareServicesHandler_ stop
                 then
-                    Say "${REDct}**ERROR**${NOct}: Entware services did not stop within the allowed time. Cancelling the firmware update."
+                    Say "${REDct}**ERROR**${NOct}: Entware service shutdown failed. Cancelling the firmware update."
                     _RestoreLowMemoryState_
                     _DoCleanUp_ 1 "$keepZIPfile" "$keepWfile"
                     _DoExit_ 1
@@ -10569,6 +10569,7 @@ _EntwareServicesHandler_()
 
    _RunEntwareActionWithTimeout_()
    {
+       local retCode=0
        waitSecsCNT=0
        "$entwOPT_unslung" "$1" &
        entwProcID="$!"
@@ -10607,7 +10608,10 @@ _EntwareServicesHandler_()
 
        wait "$entwProcID" 2>/dev/null
        retCode="$?"
-       return "$retCode"
+       if [ "$retCode" -ne 0 ]
+       then Say "${YLWct}*WARNING*${NOct}: Entware ${1} action returned exit code $retCode."
+       fi
+       return 0
    }
 
    if [ ! -x /opt/bin/opkg ] || [ ! -x "$entwOPT_unslung" ]
@@ -11897,7 +11901,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
         # Stop Entware services WITHOUT exceptions BEFORE the F/W flash #
         if ! _EntwareServicesHandler_ stop -noskip
         then
-            _MsgToSysLog_ "**ERROR**: Entware services did not stop within the allowed time before F/W flash." "$pLogERROR"
+            _MsgToSysLog_ "**ERROR**: Entware service shutdown failed before F/W flash." "$pLogERROR"
             _MsgToSysLog_ "*WARNING*: F/W update was cancelled. Router will be rebooted to restore stopped services."
             _DoCleanUp_ 1 "$keepZIPfile" "$keepWfile"
             _ReleaseLock_ ; sleep 2
@@ -12504,10 +12508,10 @@ _DoStartupInit_()
    _Check_PostReboot_FWUpdate_Setup_
    _SetVersionSharedSettings_ local "$SCRIPT_VERSION"
 
+   _AutoStartupHook_ create 2>/dev/null
    if "$mountWebGUI_OK"
    then
        _Mount_WebUI_
-       _AutoStartupHook_ create 2>/dev/null
        _AutoServiceEvent_ create 2>/dev/null
    fi
 }
@@ -12537,10 +12541,10 @@ _DoInstallation_()
    _CheckAndSetBackupOption_
    _SetDefaultBuildType_
 
+   _AutoStartupHook_ create 2>/dev/null
    if "$mountWebGUI_OK"
    then
        ! _Mount_WebUI_ && webguiOK=false
-       _AutoStartupHook_ create 2>/dev/null
        _AutoServiceEvent_ create 2>/dev/null
    fi
    ! "$webguiOK" && _DoExit_ 1
@@ -12585,10 +12589,10 @@ _DoUnInstallation_()
    _DelPostUpdateEmailNotifyScriptHook_
    _SetVersionSharedSettings_ delete
 
+   _AutoStartupHook_ delete 2>/dev/null
    if "$mountWebGUI_OK"
    then
        _Unmount_WebUI_
-       _AutoStartupHook_ delete 2>/dev/null
        _AutoServiceEvent_ delete 2>/dev/null 
    fi
 
@@ -12845,7 +12849,7 @@ _ValidatePrivateIPv4Address_()
 }
 
 ##------------------------------------------##
-## Modified by ExtremeFiretop [2026-Sep-24] ##
+## Modified by ExtremeFiretop [2026-Dec-11] ##
 ##------------------------------------------##
 _ProcessMeshNodes_()
 {
@@ -12854,7 +12858,7 @@ _ProcessMeshNodes_()
     fi
     # 'true' to include extra logic, 'false' to exclude #
     local includeExtraLogic="$1"
-    local runID
+    local runID  credsENC
 
     if "$aiMeshNodes_OK"
     then
@@ -12864,6 +12868,15 @@ _ProcessMeshNodes_()
 
         if [ -n "$node_list" ]
         then
+            credsENC="$(Get_Custom_Setting credentials_base64)"
+            if [ -z "$credsENC" ] || [ "$credsENC" = "TBD" ]
+            then
+                _UpdateLoginPswdCheckHelper_ InitPWD
+                "$includeExtraLogic" && echo
+                Say "${REDct}**ERROR**${NOct}: No login credentials have been saved. Use the Main Menu to save login credentials."
+                return 1
+            fi
+
             # Unique run ID for temp files #
             runID="mesh_$$.$(date +%s)"
 
@@ -12932,12 +12945,16 @@ _ProcessMeshNodes_()
                 then
                     . "$varsFile"
                 else
-                    # keep defaults consistent #
+                    # Default values for specific variables #
                     node_productid="Unreachable"
                     Node_combinedVer="Unreachable"
+                    node_firmver="Unreachable"
+                    node_buildno="Unreachable"
                     node_extendno="Unreachable"
                     node_webs_state_flag=""
                     node_webs_state_info=""
+                    node_lan_hostname="Unreachable"
+                    node_label_mac="Unreachable"
                     NodeGNUtonFW=false
                 fi
 
@@ -14164,9 +14181,9 @@ _DoInitializationStartup_()
    _InitHelperJSFile_
    _SetVersionSharedSettings_ local "$SCRIPT_VERSION"
 
+   _AutoStartupHook_ create 2>/dev/null
    if "$mountWebGUI_OK"
    then
-       _AutoStartupHook_ create 2>/dev/null
        _AutoServiceEvent_ create 2>/dev/null
    fi
 
