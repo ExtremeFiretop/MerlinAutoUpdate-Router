@@ -12508,10 +12508,10 @@ _DoStartupInit_()
    _Check_PostReboot_FWUpdate_Setup_
    _SetVersionSharedSettings_ local "$SCRIPT_VERSION"
 
+   _AutoStartupHook_ create 2>/dev/null
    if "$mountWebGUI_OK"
    then
        _Mount_WebUI_
-       _AutoStartupHook_ create 2>/dev/null
        _AutoServiceEvent_ create 2>/dev/null
    fi
 }
@@ -12541,10 +12541,10 @@ _DoInstallation_()
    _CheckAndSetBackupOption_
    _SetDefaultBuildType_
 
+   _AutoStartupHook_ create 2>/dev/null
    if "$mountWebGUI_OK"
    then
        ! _Mount_WebUI_ && webguiOK=false
-       _AutoStartupHook_ create 2>/dev/null
        _AutoServiceEvent_ create 2>/dev/null
    fi
    ! "$webguiOK" && _DoExit_ 1
@@ -12589,10 +12589,10 @@ _DoUnInstallation_()
    _DelPostUpdateEmailNotifyScriptHook_
    _SetVersionSharedSettings_ delete
 
+   _AutoStartupHook_ delete 2>/dev/null
    if "$mountWebGUI_OK"
    then
        _Unmount_WebUI_
-       _AutoStartupHook_ delete 2>/dev/null
        _AutoServiceEvent_ delete 2>/dev/null 
    fi
 
@@ -14181,9 +14181,9 @@ _DoInitializationStartup_()
    _InitHelperJSFile_
    _SetVersionSharedSettings_ local "$SCRIPT_VERSION"
 
+   _AutoStartupHook_ create 2>/dev/null
    if "$mountWebGUI_OK"
    then
-       _AutoStartupHook_ create 2>/dev/null
        _AutoServiceEvent_ create 2>/dev/null
    fi
 
