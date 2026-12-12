@@ -4997,7 +4997,7 @@ _RestoreLowMemoryState_()
     then
         if ! _EntwareServicesHandler_ start
         then
-            Say "${YLWct}*WARNING*${NOct}: Entware service restart did not complete within the allowed time."
+            Say "${YLWct}*WARNING*${NOct}: Entware service restart failed."
         fi
         LowMemoryEntwareStopped=false
     fi
@@ -5169,7 +5169,7 @@ check_memory_and_prompt_reboot()
                 fi
                 if ! _EntwareServicesHandler_ stop
                 then
-                    Say "${REDct}**ERROR**${NOct}: Entware services did not stop within the allowed time. Cancelling the firmware update."
+                    Say "${REDct}**ERROR**${NOct}: Entware service shutdown failed. Cancelling the firmware update."
                     _RestoreLowMemoryState_
                     _DoCleanUp_ 1 "$keepZIPfile" "$keepWfile"
                     _DoExit_ 1
@@ -10607,6 +10607,9 @@ _EntwareServicesHandler_()
 
        wait "$entwProcID" 2>/dev/null
        retCode="$?"
+       if [ "$retCode" -ne 0 ]
+       then Say "${REDct}**ERROR**${NOct}: Entware ${1} action returned exit code $retCode."
+       fi
        return "$retCode"
    }
 
@@ -11897,7 +11900,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
         # Stop Entware services WITHOUT exceptions BEFORE the F/W flash #
         if ! _EntwareServicesHandler_ stop -noskip
         then
-            _MsgToSysLog_ "**ERROR**: Entware services did not stop within the allowed time before F/W flash." "$pLogERROR"
+            _MsgToSysLog_ "**ERROR**: Entware service shutdown failed before F/W flash." "$pLogERROR"
             _MsgToSysLog_ "*WARNING*: F/W update was cancelled. Router will be rebooted to restore stopped services."
             _DoCleanUp_ 1 "$keepZIPfile" "$keepWfile"
             _ReleaseLock_ ; sleep 2
