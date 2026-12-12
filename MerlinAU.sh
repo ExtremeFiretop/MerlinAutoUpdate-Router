@@ -12872,6 +12872,7 @@ _ProcessMeshNodes_()
             if [ -z "$credsENC" ] || [ "$credsENC" = "TBD" ]
             then
                 _UpdateLoginPswdCheckHelper_ InitPWD
+                "$includeExtraLogic" && echo
                 Say "${REDct}**ERROR**${NOct}: No login credentials have been saved. Use the Main Menu to save login credentials."
                 return 1
             fi
