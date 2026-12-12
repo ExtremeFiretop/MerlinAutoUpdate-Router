@@ -10569,6 +10569,7 @@ _EntwareServicesHandler_()
 
    _RunEntwareActionWithTimeout_()
    {
+       local retCode=0
        waitSecsCNT=0
        "$entwOPT_unslung" "$1" &
        entwProcID="$!"
@@ -10608,9 +10609,9 @@ _EntwareServicesHandler_()
        wait "$entwProcID" 2>/dev/null
        retCode="$?"
        if [ "$retCode" -ne 0 ]
-       then Say "${REDct}**ERROR**${NOct}: Entware ${1} action returned exit code $retCode."
+       then Say "${YLWct}*WARNING*${NOct}: Entware ${1} action returned exit code $retCode."
        fi
-       return "$retCode"
+       return 0
    }
 
    if [ ! -x /opt/bin/opkg ] || [ ! -x "$entwOPT_unslung" ]
