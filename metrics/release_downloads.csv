@@ -128,3 +128,5 @@ snapshot_date,snapshot_time_utc,tag,published_at,kind,asset_name,asset_id,downlo
 2026-12-10,2026-12-10T13:25:12Z,1.7.3,2026-11-24T18:30:56Z,update,MerlinAU-update.sh,788364201,1209
 2026-12-11,2026-12-11T13:58:30Z,1.7.3,2026-11-24T18:30:56Z,install,MerlinAU-install.sh,788364203,154
 2026-12-11,2026-12-11T13:58:30Z,1.7.3,2026-11-24T18:30:56Z,update,MerlinAU-update.sh,788364201,1221
+2026-12-12,2026-12-12T13:56:11Z,1.7.4,2026-12-11T21:27:19Z,install,MerlinAU-install.sh,867326587,10
+2026-12-12,2026-12-12T13:56:11Z,1.7.4,2026-12-11T21:27:19Z,update,MerlinAU-update.sh,867326576,607
