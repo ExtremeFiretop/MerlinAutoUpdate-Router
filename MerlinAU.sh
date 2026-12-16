@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Dec-12
+# Last Modified: 2026-Dec-16
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -20,8 +20,8 @@
 set -u
 
 ## Set version for each Production Release ##
-readonly SCRIPT_VERSION=1.7.5
-readonly SCRIPT_VERSTAG="26121217"
+readonly SCRIPT_VERSION=1.7.6
+readonly SCRIPT_VERSTAG="26121615"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -14191,9 +14191,9 @@ _DoInitializationStartup_()
    _SetDefaultBuildType_
 }
 
-##----------------------------------------##
-## Modified by Martinski W. [2026-Jun-11] ##
-##----------------------------------------##
+##------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-16] ##
+##------------------------------------------##
 #######################################################################
 # TEMPORARY hack to check if the Gnuton F/W built-in 'webs_update.sh' 
 # script is the most recent version that includes required fixes.
@@ -14218,6 +14218,10 @@ _Gnuton_Check_Webs_Update_Script_()
    # Get local VERSTAG (if any) #
    localVersTag="$(_Get_GnutonWebUpdate_ScriptVersTag_ "$FW_UpdateCheckScript")"
    [ -z "$localVersTag" ] && localVersTag=0
+
+   # Wait for DNS resolution before attempting the GNUton patch download #
+   if ! _CheckDNSResolutionForHost_ "raw.githubusercontent.com"
+   then return 1 ; fi
 
    # Get the fixed version of the script targeted for Gnuton F/W #
    if _CurlFileDownload_ "gnuton_webs_update.sh" "$dwnldGnutonWebsUpdateFilePath"
