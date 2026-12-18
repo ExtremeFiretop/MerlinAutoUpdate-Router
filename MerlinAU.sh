@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Dec-16
+# Last Modified: 2026-Dec-18
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.6
-readonly SCRIPT_VERSTAG="26121615"
+readonly SCRIPT_VERSTAG="26121811"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -1367,15 +1367,32 @@ _ValidateUSBMountPoint_()
    return 1
 }
 
+##------------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-18]    ##
+##------------------------------------------##
+# Path settings must be absolute and fit on a single config line #
+_IsValidFWDirectoryPath_()
+{
+   case "$1" in
+       /*) ;;
+       *) return 1 ;;
+   esac
+   case "$1" in
+       *[[:cntrl:]]* | *\"* | *\'* | *\\*) return 1 ;;
+   esac
+   return 0
+}
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2023-Nov-24] ##
 ##----------------------------------------##
-if USBMountPoint="$(_GetDefaultUSBMountPoint_)"
+if USBMountPoint="$(_GetDefaultUSBMountPoint_)" && _IsValidFWDirectoryPath_ "$USBMountPoint"
 then
     USBConnected="${GRNct}True${NOct}"
     readonly FW_Update_ZIP_DefaultSetupDIR="$USBMountPoint"
     readonly FW_Update_LOG_BASE_DefaultDIR="$USBMountPoint"
 else
+    USBMountPoint=""
     USBConnected="${REDct}False${NOct}"
     readonly FW_Update_ZIP_DefaultSetupDIR="/home/root"
     readonly FW_Update_LOG_BASE_DefaultDIR="$ADDONS_PATH"
@@ -1387,11 +1404,11 @@ fi
 _SetUp_FW_UpdateZIP_DirectoryPaths_()
 {
    local theDirPath=""
-   if [ $# -eq 1 ] && [ -n "$1" ] && [ -d "$1" ]
+   if [ $# -eq 1 ] && _IsValidFWDirectoryPath_ "$1" && [ -d "$1" ]
    then
        theDirPath="$1"
    else
-       theDirPath="$(Get_Custom_Setting FW_New_Update_ZIP_Directory_Path)"
+       theDirPath="$(Get_Custom_Setting FW_New_Update_ZIP_Directory_Path "$FW_Update_ZIP_DefaultSetupDIR")"
    fi
    FW_ZIP_BASE_DIR="$theDirPath"
    FW_ZIP_DIR="${FW_ZIP_BASE_DIR}/$FW_ZIP_SUBDIR"
@@ -1404,11 +1421,11 @@ _SetUp_FW_UpdateZIP_DirectoryPaths_()
 _SetUp_FW_UpdateLOG_DirectoryPaths_()
 {
    local theDirPath=""
-   if [ $# -eq 1 ] && [ -n "$1" ] && [ -d "$1" ]
+   if [ $# -eq 1 ] && _IsValidFWDirectoryPath_ "$1" && [ -d "$1" ]
    then
        theDirPath="$1"
    else
-       theDirPath="$(Get_Custom_Setting FW_New_Update_LOG_Directory_Path)"
+       theDirPath="$(Get_Custom_Setting FW_New_Update_LOG_Directory_Path "$ADDONS_PATH")"
    fi
    FW_LOG_BASE_DIR="$theDirPath"
    FW_LOG_DIR="${FW_LOG_BASE_DIR}/$FW_LOG_SUBDIR"
@@ -1630,7 +1647,7 @@ _InitCustomDefaultsConfig_()
    fi
    if ! grep -q "^FW_New_Update_LOG_Preferred_Path=" "$CONFIG_FILE"
    then
-       preferredPath="$(Get_Custom_Setting FW_New_Update_LOG_Directory_Path)"
+       preferredPath="$(Get_Custom_Setting FW_New_Update_LOG_Directory_Path "$ADDONS_PATH")"
        if [ "$(wc -l < "$CONFIG_FILE")" -lt 9 ]
        then       echo "FW_New_Update_LOG_Preferred_Path=\"${preferredPath}\"" >> "$CONFIG_FILE"
        else sed -i "9 i FW_New_Update_LOG_Preferred_Path=\"${preferredPath}\"" "$CONFIG_FILE"
@@ -1782,14 +1799,25 @@ Get_Custom_Setting()
             "FW_New_Update_Notification_Vers")
                 setting_value="$(grep -E "^$setting_type .+" "$CONFIG_FILE" | awk -F' ' '{print $2}')"
                 ;;
+            "FW_New_Update_ZIP_Directory_Path" | \
+            "FW_New_Update_LOG_Directory_Path" | \
+            "FW_New_Update_LOG_Preferred_Path")
+                # Reject missing or duplicate path settings #
+                setting_value="$(awk -v key="$setting_type" '
+                    index($0, key "=") == 1 { value=substr($0, length(key)+2); count++ }
+                    END { if (count == 1) print value }
+                ' "$CONFIG_FILE")" || setting_value=""
+                case "$setting_value" in
+                    \"*\") setting_value="${setting_value#\"}"; setting_value="${setting_value%\"}" ;;
+                    \'*\') setting_value="${setting_value#\'}"; setting_value="${setting_value%\'}" ;;
+                esac
+                _IsValidFWDirectoryPath_ "$setting_value" || setting_value=""
+                ;;
             "FW_New_Update_Postponement_Days"  | \
             "FW_New_Update_Changelog_Approval" | \
             "FW_New_Update_Expected_Run_Date"  | \
             "FW_New_Update_Cron_Job_Schedule"  | \
             "Script_Update_Cron_Job_SchedDays" | \
-            "FW_New_Update_ZIP_Directory_Path" | \
-            "FW_New_Update_LOG_Directory_Path" | \
-            "FW_New_Update_LOG_Preferred_Path" | \
             "FW_New_Update_EMail_FormatType" | \
             "FW_New_Update_EMail_CC_Name" | \
             "FW_New_Update_EMail_CC_Address")
@@ -1850,14 +1878,48 @@ Update_Custom_Settings()
                 echo "$setting_type $setting_value" > "$CONFIG_FILE"
             fi
             ;;
+        "FW_New_Update_ZIP_Directory_Path" | \
+        "FW_New_Update_LOG_Directory_Path" | \
+        "FW_New_Update_LOG_Preferred_Path")
+            _IsValidFWDirectoryPath_ "$setting_value" || return 1
+            if [ -f "$CONFIG_FILE" ]
+            then
+                oldVal="$(Get_Custom_Setting "$setting_type" "")"
+                if [ "$oldVal" != "$setting_value" ]
+                then
+                    # Replace the first entry and discard duplicate keys #
+                    local tempConfigFile="${CONFIG_FILE}.$$.TEMP"
+                    if ! cp -p "$CONFIG_FILE" "$tempConfigFile" || \
+                       ! awk -v key="$setting_type" -v val="'${setting_value}'" '
+                        index($0, key "=") == 1 {
+                            if (!found++) print key "=" val
+                            next
+                        }
+                        { print }
+                        END { if (!found) print key "=" val }
+                    ' "$CONFIG_FILE" > "$tempConfigFile" || \
+                       ! mv -f "$tempConfigFile" "$CONFIG_FILE"
+                    then
+                        rm -f "$tempConfigFile"
+                        return 1
+                    fi
+                fi
+            else
+                printf "%s='%s'\n" "$setting_type" "$setting_value" > "$CONFIG_FILE" || return 1
+            fi
+            if [ "$setting_type" = "FW_New_Update_ZIP_Directory_Path" ]
+            then
+                _SetUp_FW_UpdateZIP_DirectoryPaths_ "$setting_value"
+            elif [ "$setting_type" = "FW_New_Update_LOG_Directory_Path" ]
+            then
+                _SetUp_FW_UpdateLOG_DirectoryPaths_ "$setting_value"
+            fi
+            ;;
         "FW_New_Update_Postponement_Days"  | \
         "FW_New_Update_Changelog_Approval" | \
         "FW_New_Update_Expected_Run_Date"  | \
         "FW_New_Update_Cron_Job_Schedule"  | \
         "Script_Update_Cron_Job_SchedDays" | \
-        "FW_New_Update_ZIP_Directory_Path" | \
-        "FW_New_Update_LOG_Directory_Path" | \
-        "FW_New_Update_LOG_Preferred_Path" | \
         "FW_New_Update_EMail_FormatType" | \
         "FW_New_Update_EMail_CC_Name" | \
         "FW_New_Update_EMail_CC_Address")
@@ -1909,14 +1971,6 @@ Update_Custom_Settings()
             then
                 ScriptUpdateCronSchedDays="$setting_value"
                 _WebUI_AutoScriptUpdateCronSchedule_
-            #
-            elif [ "$setting_type" = "FW_New_Update_ZIP_Directory_Path" ]
-            then
-                _SetUp_FW_UpdateZIP_DirectoryPaths_ "$setting_value"
-            #
-            elif [ "$setting_type" = "FW_New_Update_LOG_Directory_Path" ]
-            then
-                _SetUp_FW_UpdateLOG_DirectoryPaths_ "$setting_value"
             fi
             ;;
         *)
@@ -2088,7 +2142,7 @@ _UpdateHelperJSFile_()
 ##----------------------------------------##
 _Validate_FW_UpdateLOG_DirectoryPath_()
 {
-   if [ $# -eq 0 ] || [ -z "$1" ] ; then return 1 ; fi
+   if [ $# -eq 0 ] || ! _IsValidFWDirectoryPath_ "$1" ; then return 1 ; fi
 
    local updateHelperJS=false
    if [ $# -eq 2 ] && [ "$2" = "true" ]
@@ -2215,7 +2269,7 @@ _Set_FW_UpdateLOG_DirectoryPath_()
 ##----------------------------------------##
 _Validate_FW_UpdateZIP_DirectoryPath_()
 {
-   if [ $# -eq 0 ] || [ -z "$1" ] ; then return 1 ; fi
+   if [ $# -eq 0 ] || ! _IsValidFWDirectoryPath_ "$1" ; then return 1 ; fi
 
    local updateHelperJS=false
    if [ $# -eq 2 ] && [ "$2" = "true" ]
@@ -2413,39 +2467,33 @@ readonly POST_UPDATE_EMAIL_SCRIPT_HOOK="[ -x $ScriptFilePath ] && $POST_UPDATE_E
 ##----------------------------------------##
 _CleanUpOldLogFiles_()
 {
+    _IsValidFWDirectoryPath_ "$FW_LOG_DIR" || return 1
+    [ "$FW_LOG_DIR" = "${FW_LOG_BASE_DIR}/$FW_LOG_SUBDIR" ] || return 1
     [ ! -d "$FW_LOG_DIR" ] && return 0
-    local retCode  numLogFiles  topLogFile  savedTopLogFile=""
+    [ ! -L "$FW_LOG_DIR" ] && [ ! -L "${FW_LOG_DIR%/*}" ] || return 1
 
-    numLogFiles="$(ls -1lt "$FW_LOG_DIR"/*.log 2>/dev/null | wc -l)"
-    # Leave one log file (if any available) #
-    [ "$numLogFiles" -lt 2 ] && return 0
+    local retCode=0  logFile  topLogFile=""  oldLogFile
 
-    # Save the most recent log file #
-    topLogFile="$(ls -1t "$FW_LOG_DIR"/*.log 2>/dev/null | head -n1)"
+    # Find the most recent regular log file #
+    for logFile in "$FW_LOG_DIR"/"${MODEL_ID}"_FW_Update_*.log
+    do
+        [ -f "$logFile" ] && [ ! -L "$logFile" ] || continue
+        if [ -z "$topLogFile" ] || [ "$logFile" -nt "$topLogFile" ]
+        then topLogFile="$logFile" ; fi
+    done
+    [ -z "$topLogFile" ] && return 0
 
-    if [ -n "$topLogFile" ] && [ -s "$topLogFile" ]
-    then
-        savedTopLogFile="${topLogFile}.SAVED.$$.TEMP.LOG"
-        if ! mv -f "$topLogFile" "$savedTopLogFile" 2>/dev/null
-        then
-            return 1
+    # Delete regular logs older than 30 days, keeping the most recent #
+    for logFile in "$FW_LOG_DIR"/"${MODEL_ID}"_FW_Update_*.log
+    do
+        [ "$logFile" != "$topLogFile" ] && \
+        [ -f "$logFile" ] && [ ! -L "$logFile" ] || continue
+        if ! oldLogFile="$(/usr/bin/find "$logFile" -maxdepth 0 -type f -mtime +30 -print)"
+        then retCode=1
+        elif [ -n "$oldLogFile" ]
+        then rm -f "$logFile" || retCode=1
         fi
-    fi
-
-    # Delete logs older than 30 days #
-    /usr/bin/find -L "$FW_LOG_DIR" -name '*.log' -mtime +30 -exec rm {} \;
-    retCode="$?"
-
-    # Restore the most recent log file #
-    if [ -n "$topLogFile" ] && \
-       [ -n "$savedTopLogFile" ] && \
-       [ -s "$savedTopLogFile" ]
-    then
-        if ! mv -f "$savedTopLogFile" "$topLogFile" 2>/dev/null
-        then
-            return 1
-        fi
-    fi
+    done
     return "$retCode"
 }
 
@@ -2471,6 +2519,11 @@ if [ ! -d "$UserSelectedLogPath" ] || [ ! -r "$UserSelectedLogPath" ]; then
 fi
 
 UserPreferredLogPath="$(Get_Custom_Setting FW_New_Update_LOG_Preferred_Path)"
+if ! _IsValidFWDirectoryPath_ "$UserPreferredLogPath"
+then
+   UserPreferredLogPath="$FW_LOG_BASE_DIR"
+   Update_Custom_Settings FW_New_Update_LOG_Preferred_Path "$UserPreferredLogPath"
+fi
 if echo "$UserPreferredLogPath" | grep -qE "^(/tmp/mnt/|/tmp/opt/|/opt/)" && \
    _ValidateUSBMountPoint_ "$UserPreferredLogPath" && \
    [ "$UserPreferredLogPath" != "$FW_LOG_BASE_DIR" ]
