@@ -84,11 +84,8 @@ jobs:
           cp MerlinAU.sh MerlinAU-install.sh
           cp MerlinAU.sh MerlinAU-update.sh
 
-          sed -i 's/^readonly RELEASE_ASSET_KIND=.*/readonly RELEASE_ASSET_KIND="install"/' MerlinAU-install.sh
-          sed -i 's/^readonly RELEASE_ASSET_KIND=.*/readonly RELEASE_ASSET_KIND="update"/' MerlinAU-update.sh
-
-          grep -Fxq 'readonly RELEASE_ASSET_KIND="install"' MerlinAU-install.sh
-          grep -Fxq 'readonly RELEASE_ASSET_KIND="update"' MerlinAU-update.sh
+          # Different asset URLs, identical payloads: keep counting separate.
+          cmp -s MerlinAU-install.sh MerlinAU-update.sh
 
           md5sum MerlinAU-install.sh MerlinAU-update.sh > MD5SUMS
           md5sum -c MD5SUMS

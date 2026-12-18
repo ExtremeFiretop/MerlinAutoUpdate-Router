@@ -39,8 +39,6 @@ SCRIPT_URL_REPO="${SCRIPT_URL_BASE}/$SCRIPT_BRANCH"
 readonly RELEASE_URL_BASE="https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router/releases/download"
 readonly RELEASE_INSTALL_ASSET="${SCRIPT_NAME}-install.sh"
 readonly RELEASE_UPDATE_ASSET="${SCRIPT_NAME}-update.sh"
-# Rewritten to "install" or "update" in generated GitHub Release assets.
-readonly RELEASE_ASSET_KIND="source"
 
 # Firmware URL Info #
 readonly FW_SFURL_BASE="https://sourceforge.net/projects/asuswrt-merlin/files"
@@ -3215,11 +3213,11 @@ _CurlFileDownload_()
    return "$returnCODE"
 }
 
-##------------------------------------------##
-## Added by ExtremeFiretop [2026-Dec-09]    ##
-##------------------------------------------##
+##---------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-18]    ##
+##---------------------------------------------##
 # Download a production script from a version-pinned GitHub Release asset.
-# Validate the downloaded script's asset type before replacing the installed script.
+# Separate install/update URLs count download events without role markers.
 # This provides aggregate GitHub# download counts without adding a third-party redirect service
 # or a persistent client identifier.
 _DownloadReleaseScriptAsset_()
@@ -3345,23 +3343,28 @@ _DownloadScriptFiles_()
            if _DownloadReleaseScriptAsset_ update "$releaseVersion" "$scriptDestPath"
            then scriptDownloadOK=true
            fi
-       elif [ "$RELEASE_ASSET_KIND" = "install" ]
+       elif [ "${2:-}" = "--count-install" ]
        then
-           # The bootstrap itself was the counted install asset. Do not fetch
-           # the same asset a second time and inflate the install counter.
-           scriptDownloadOK=true
-       else
+           # For a raw-source bootstrap only: request one counted installer.
+           # Existing counted AMTM/manual bootstraps must not use this flag.
            releaseVersion="$(head -n1 "$SCRIPT_VERPATH")"
            if _DownloadReleaseScriptAsset_ install "$releaseVersion" "$ScriptFilePath"
            then
                scriptDownloadOK=true
            else
-               # Preserve compatibility with a short release-publication race
-               # or an older AMTM bootstrap by falling back to the raw script.
+               # Preserve the existing raw-source fallback on release failure.
                Say "${YLWct}*WARNING*${NOct}: Counted install asset unavailable; falling back to repository source."
                if _CurlFileDownload_ "${SCRIPT_NAME}.sh" "$ScriptFilePath"
                then scriptDownloadOK=true
                fi
+           fi
+       else
+           # AMTM/manual setup already downloaded the counted install asset.
+           # Reuse the bootstrap instead of requesting it twice.
+           if [ -s "$ScriptFilePath" ] && [ ! -L "$ScriptFilePath" ]
+           then scriptDownloadOK=true
+           else
+               Say "${REDct}**ERROR**${NOct}: Existing installation bootstrap is missing or invalid."
            fi
        fi
    elif _CurlFileDownload_ "${SCRIPT_NAME}.sh" "$scriptDestPath"
@@ -12585,7 +12588,7 @@ _DoInstallation_()
    _InitHelperJSFile_
    _SetVersionSharedSettings_ local "$SCRIPT_VERSION"
    _SetVersionSharedSettings_ server "$SCRIPT_VERSION"
-   if ! _DownloadScriptFiles_ install
+   if ! _DownloadScriptFiles_ install "${1:-}"
    then
        Say "${REDct}**ERROR**${NOct}: Unable to download all required $SCRIPT_NAME installation files."
        Say "Installation aborted."
@@ -14486,7 +14489,7 @@ then
            ;;
        startup) _DoStartupInit_
            ;;
-       install) _DoInstallation_
+       install) _DoInstallation_ "${2:-}"
            ;;
        uninstall) _DoUnInstallation_
            ;;
