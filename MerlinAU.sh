@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.6
-readonly SCRIPT_VERSTAG="26122017"
+readonly SCRIPT_VERSTAG="26122018"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -2460,9 +2460,9 @@ readonly POST_REBOOT_SCRIPT_HOOK="[ -x $ScriptFilePath ] && $POST_REBOOT_SCRIPT_
 readonly POST_UPDATE_EMAIL_SCRIPT_JOB="$ScriptFilePath postUpdateEmail &"
 readonly POST_UPDATE_EMAIL_SCRIPT_HOOK="[ -x $ScriptFilePath ] && $POST_UPDATE_EMAIL_SCRIPT_JOB $hookScriptTagStr"
 
-##----------------------------------------##
-## Modified by Martinski W. [2026-Jun-23] ##
-##----------------------------------------##
+##------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-20] ##
+##------------------------------------------##
 _CleanUpOldLogFiles_()
 {
     _IsValidFWDirectoryPath_ "$FW_LOG_DIR" || return 1
@@ -2486,7 +2486,7 @@ _CleanUpOldLogFiles_()
     do
         [ "$logFile" != "$topLogFile" ] && \
         [ -f "$logFile" ] && [ ! -L "$logFile" ] || continue
-        if ! oldLogFile="$(/usr/bin/find "$logFile" -maxdepth 0 -type f -mtime +30 -print)"
+        if ! oldLogFile="$(/usr/bin/find "$logFile" -mtime +30 -print)"
         then retCode=1
         elif [ -n "$oldLogFile" ]
         then rm -f "$logFile" || retCode=1
@@ -11731,7 +11731,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     check_memory_and_prompt_reboot "$requiredRAM_kb" "$availableRAM_kb"
 
     ##------------------------------------------##
-    ## Modified by ExtremeFiretop [2026-Dec-21] ##
+    ## Modified by ExtremeFiretop [2026-Dec-20] ##
     ##------------------------------------------##
     # Detect Pure and ROG firmware files #
     pure_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -i '_nonrog_')"
