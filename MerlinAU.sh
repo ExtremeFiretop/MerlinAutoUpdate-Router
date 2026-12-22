@@ -12427,7 +12427,8 @@ _CheckDNSResolutionForHost_()
    do
        if nslookup "$dnsHost" >/dev/null 2>&1
        then
-           Say "DNS resolution for $dnsHost succeeded."
+           if [ "${2:-}" != "quiet" ] || [ "$dnsAttemptNUM" -gt 0 ]
+           then Say "DNS resolution for $dnsHost succeeded." ; fi
            return 0
        fi
 
@@ -14489,7 +14490,7 @@ _Gnuton_Check_Webs_Update_Script_()
    [ -z "$localVersTag" ] && localVersTag=0
 
    # Wait for DNS resolution before attempting the GNUton patch download #
-   if ! _CheckDNSResolutionForHost_ "raw.githubusercontent.com"
+   if ! _CheckDNSResolutionForHost_ "raw.githubusercontent.com" quiet
    then return 1 ; fi
 
    # Get the fixed version of the script targeted for Gnuton F/W #
