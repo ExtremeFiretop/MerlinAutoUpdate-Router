@@ -3379,7 +3379,9 @@ _CurlFileDownload_()
            rm -f "$tempFilePathDL"
        fi
    else
-       if [ "$curlRetCode" -eq 0 ] && [ -n "$httpStatusSTR" ]
+       if [ "$curlRetCode" -eq 0 ] && [ -z "$httpStatusSTR" ]
+       then returnCODE=1 ; statusSTRx="Empty download"
+       elif [ "$curlRetCode" -eq 0 ]
        then
            returnCODE="$(echo "$httpStatusSTR" | awk -F' ' '{print $2}')"
            statusSTRx="HTTP Status Code: $returnCODE"
