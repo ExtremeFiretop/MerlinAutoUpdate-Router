@@ -4,108 +4,96 @@ on:
     branches:
       - 'main'
     types:
+      - opened
+      - synchronize
+      - reopened
       - closed
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify-release:
+    if: github.event.action != 'closed' && github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout PR merge candidate
+        uses: actions/checkout@v7.0.1
+
+      - name: Verify Signed Production Files
+        run: |
+          bash .github/scripts/release-assets.sh prepare-merge . "$RUNNER_TEMP/production"
+          bash .github/scripts/release-assets.sh verify "$RUNNER_TEMP/production" release
+
   tag-and-release:
     if: github.event.pull_request.merged == true && github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
     steps:
       - name: Checkout source code
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-          ref: 'main' # Ensure we're tagging the main branch after the merge
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           ssh-key: ${{ secrets.DEPLOY_KEY }}
-          
+
       - name: Configure Git
         run: |
           git config --local user.email "github-actions@github.com"
           git config --local user.name "GitHub Actions"
-          
-      - name: Determine Next Version Tag
+
+      - name: Verify Signed Production Files
         id: nextver
         run: |
-          if [[ -f version.txt ]]; then
-             NEXT_TAG=$(head -n 1 version.txt)
-          else
-            CURRENT_TAG=$(git tag --sort=-v:refname | head -n 1)
-            if [[ $CURRENT_TAG == '' ]]; then 
-               CURRENT_TAG='v0.1.0' # Start from v0.1.0 if no tags are found
-            fi
-
-            MAJOR=$(echo $CURRENT_TAG | cut -d '.' -f 1 | cut -c 2-)
-            MINOR=$(echo $CURRENT_TAG | cut -d '.' -f 2)
-            PATCH=$(echo $CURRENT_TAG | cut -d '.' -f 3)
-
-            if [[ $PATCH -eq 9 ]]; then
-              PATCH=0
-              if [[ $MINOR -eq 9 ]]; then
-                MINOR=0
-                MAJOR=$((MAJOR+1))
-              else
-                MINOR=$((MINOR+1))
-              fi
-            else
-              PATCH=$((PATCH+1))
-            fi
-
-            NEXT_TAG="v$MAJOR.$MINOR.$PATCH"
-          fi
-
+          # Verify the exact merged commit, not a later version of main.
+          git fetch origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
+          bash .github/scripts/release-assets.sh prepare-merge . "$RUNNER_TEMP/production"
+          bash .github/scripts/release-assets.sh verify "$RUNNER_TEMP/production" release
+          NEXT_TAG=$(head -n 1 version.txt)
           echo "Next version tag: $NEXT_TAG"
-          echo "tag=$NEXT_TAG" >> $GITHUB_OUTPUT
+          echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Update MerlinAU.sh Script Version and Branch
+      - name: Install Signed Production Files
         run: |
-          # Update the SCRIPT_VERSION and SCRIPT_BRANCH values in MerlinAU.sh
-          sed -i "/^readonly SCRIPT_VERSION=/s/.*/readonly SCRIPT_VERSION=${{ steps.nextver.outputs.tag }}/" MerlinAU.sh
-          sed -i "/^SCRIPT_BRANCH=.*$/s/.*/SCRIPT_BRANCH=\"master\"/" MerlinAU.sh
+          cp release/MerlinAU.sh MerlinAU.sh
+          cp release/MerlinAU.asp MerlinAU.asp
+          git add MerlinAU.sh MerlinAU.asp
+          git rm release/MerlinAU.sh release/MerlinAU.asp
+          git commit -m "Publish signed MerlinAU production files"
 
-      - name: Stage Changes
-        run: git add MerlinAU.sh
+          # The raw production source and release assets must contain the
+          # exact signed bytes, including the trailing signature blocks.
+          git show HEAD:MerlinAU.sh | cmp - MerlinAU.sh
+          git show HEAD:MerlinAU.asp | cmp - MerlinAU.asp
 
-      - name: Commit Changes
-        run: |
-          if ! git diff --cached --quiet; then
-            git commit -m "Update SCRIPT_BRANCH to master in MerlinAU.sh and version to ${{ steps.nextver.outputs.tag }}"
-          else
-            echo "No changes to commit"
-          fi
-
-      - name: Push Changes
-        run: git push origin main
-          
       - name: Build and Validate Counted Release Assets
         run: |
           cp MerlinAU.sh MerlinAU-install.sh
           cp MerlinAU.sh MerlinAU-update.sh
-
-          sed -i 's/^readonly RELEASE_ASSET_KIND=.*/readonly RELEASE_ASSET_KIND="install"/' MerlinAU-install.sh
-          sed -i 's/^readonly RELEASE_ASSET_KIND=.*/readonly RELEASE_ASSET_KIND="update"/' MerlinAU-update.sh
-
-          grep -Fxq 'readonly RELEASE_ASSET_KIND="install"' MerlinAU-install.sh
-          grep -Fxq 'readonly RELEASE_ASSET_KIND="update"' MerlinAU-update.sh
+          cmp -s MerlinAU.sh MerlinAU-install.sh
+          cmp -s MerlinAU.sh MerlinAU-update.sh
 
           md5sum MerlinAU-install.sh MerlinAU-update.sh > MD5SUMS
           md5sum -c MD5SUMS
 
       - name: Create and Push Tag
+        env:
+          NEXT_TAG: ${{ steps.nextver.outputs.tag }}
         run: |
-          git tag ${{ steps.nextver.outputs.tag }}
-          git push origin ${{ steps.nextver.outputs.tag }}
-          
+          git tag "$NEXT_TAG"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$NEXT_TAG"
+
       - name: Create Release with Automated Release Notes
-        uses: softprops/action-gh-release@v3.0.5
+        uses: softprops/action-gh-release@v3.0.6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.nextver.outputs.tag }}
           name: "Release ${{ steps.nextver.outputs.tag }}"
           prerelease: false
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             MerlinAU-install.sh
             MerlinAU-update.sh

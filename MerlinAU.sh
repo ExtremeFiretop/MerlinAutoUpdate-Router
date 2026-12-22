@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Dec-12
+# Last Modified: 2026-Dec-22
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -20,8 +20,8 @@
 set -u
 
 ## Set version for each Production Release ##
-readonly SCRIPT_VERSION=1.7.5
-readonly SCRIPT_VERSTAG="26121217"
+readonly SCRIPT_VERSION=1.7.6
+readonly SCRIPT_VERSTAG="26122205"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="master"
@@ -39,8 +39,6 @@ SCRIPT_URL_REPO="${SCRIPT_URL_BASE}/$SCRIPT_BRANCH"
 readonly RELEASE_URL_BASE="https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router/releases/download"
 readonly RELEASE_INSTALL_ASSET="${SCRIPT_NAME}-install.sh"
 readonly RELEASE_UPDATE_ASSET="${SCRIPT_NAME}-update.sh"
-# Rewritten to "install" or "update" in generated GitHub Release assets.
-readonly RELEASE_ASSET_KIND="source"
 
 # Firmware URL Info #
 readonly FW_SFURL_BASE="https://sourceforge.net/projects/asuswrt-merlin/files"
@@ -75,6 +73,76 @@ l85rpaZO8GH3ko3Y0eMD2Mrm7Gdq2kiduEN6eyn3bzlZ/XGmxCRq3h1Zyv9oeubc
 SS3I9fGGIV3gChiB9OA5P+ttgFP5hPEmAXrU2rZgIEpsNrTCaYOyZvmB4sQtHjN8
 JUplYnqxWk9yKSiggMZTZoUCAwEAAQ==
 -----END PUBLIC KEY-----'
+
+# MerlinAU Release Signing Keys #
+_ReleasePublicKeys_()
+{
+    cat <<'MERLINAUKEYS'
+-----BEGIN PUBLIC KEY-----
+MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBO8d8wTJ35NzFoATQXglRLEsKDoIH
+g0y2cND6HNLgw/jWfvfmx4cJtrf41/xm4r1AlbbrTvnaKXuOyJ1WmOaai5MABVrQ
+fWdPJZ5Bo2Q1NPBD0F4eIfvUpKirQotSBJu1QK0ssHGPLvoz7u8aThrdEr2aVtjD
+uOgscoJep5LGUI9D0g4=
+-----END PUBLIC KEY-----
+-----BEGIN PUBLIC KEY-----
+MIIKMjALBglghkgBZQMEAxMDggohADb/7VBlei0+zA5IRaKuIHd+Ml1CnGJzWSYx
+Cpfa4EM0Dtxgo9hWpH8E7T+nDOU2YBjEV9NMlt0HDMcbxa8K+h9wAHBOyn6fyzEG
+2eCjwoY0ZcbgG8IFH9aqQioEJPm2O8Ljj+oyd/PfDb9JhrZPUnlQ26A+7g2ISg73
+nd9+F2zNrApm65IYr8Wb4ml0o99lPPhUTef9sYQELWp3hhILgjoO4ID0nTYGT92u
+Y1jYkSVyJZEsIAWpWxHck2JW83wp2GvhgOf+on2I7PftYKuzkmVwFkWjbTcQVHye
+gtEyzYBtpGLKhjMt8xyQ9K0D9Ew+HQPIew1NK5MEND0O055KBUR/jtkf9Er7izLU
+avW535p+yVzjLuKW7mXkZPidNJMwZuVmxj9E4uCkaRZVpRswvYWhl5wZA/i94zAy
+2BX4Fv6zAI8cgLXOP277JKll/Uj03lf0DF9vwo17N55XDLLOwbn+9O97Vk3RFFP4
+QGu6l4AkMnXw22dysMTArVty9zwhfKF7LNQ7ssb9N2rEwrhSDrSixwROyE1MpEmH
+nyTurvGYvHGMN24ti28pTBPXw68OwVcPIWb58WIIUBl4VosCtqkpWzeXKjMpxaC/
+6Q2hit6qh0w0o8pqjoLU3lHZ3M+EIx3S6w1Tafn02r79W/xV6G64Y6XWHQw5l18h
+APj08GCkChCDkMdj6UtrRzkekB9KvzcN1l/Sc1I199S9zz2qTC6MR6tkeVNrDFtr
+wDVunQxzYJ1lKK+QXSGHclHtowZbF4LMyR9S/7pgavUknW/+j3/jXJApdWHwrQRN
+IliS+4/UnC7kubOPtIJto2VHDKyNE8h7oTa3nHK/bRp/J3kKpzcNaeAmNVqpaKrl
+DIdUfnFiP9oNvI+PquWh6g0b4fXvIE3lvHxKPgi8fmW+5kSOBkI3w6RVqBxfhQn1
+axphjbUJePJfFfI8WOiTfjycejsjLXF+eGO4gkqJyKFI3PUHiDyxKNPJnbnQ/pgy
+KhLoqnzIX4UbnI3Omz1yYzJPOH1eBJgxzSR7HOrPKescZsuWWuzNW3pmqSC9DPR2
+FzSj4dZt96WoqTHPtJRYf0BoCTDl4USOJnYOtmhmDNJHwtFD/hY8PMvN5hA5jr3N
+VzS24FbC8KgH8wjLz2gprlMbmG9rtwcNLYEDsf5rxj+Sz65nH9JvjmDeKXSV/uKv
+HMC0+GFMgFf/NAsh4t2rZj3fH4RH1K6tueSbxVcEhRXrEn9lyCtxqEhAddjjaeHC
+/eSkCSwFr3ee18FJeULeFVb/Yz21M/6XAm5cKCutWWSkljZUG9uGFtjMZujuu0bj
+orTLW+wtlctQsXizFimqYzSVJkkto1PjJoo5JHp0EiBxJOiwMP/qBbruXtw8n1Ot
+3ht+Js65fJ1L2+MLAgtpUJE269P5gGsek1DWC1tRnEZMHtUKcxm8V5OTcJN2CkR3
+jVfvlR7trkBRbHsDc8b+dI1uU1mZvgk3CELZsdEpqumUtUMduz6oWn3S50y972GO
+QyUbsMzK0Sbzir3zl6fUYGmfkfL4+vKFafH0N6SUwnhBBYBmKzBfMEgckKnfTjRz
+QNr1nbo9cp/qAPGNkKbhmEMty7y8tC7au5/o49c59oasm+ffSIzc17dJscjIZhoS
+tcAaC+UXjD4AlQJD8Anzn9ZqhG+vl0XT2JHLjeOvr9qxGZ8vsM44D473vC34n6mY
+y7xK+7NnQDf1gPfOUCVLLFlhT3QA0E/9nu02Ys753nrhsCI2youny/h5yXOk4IDz
+1fbnKror3j3IPe5owr0dDISLWNNW7l/l3X7mqDZXfwgKm9ASltPdfNGVIHlZlNPw
+c7yyXpBrIbCStVVrtkDudWI1edtISO2ruWQhvBSJ3BG7lySMDd2r6yQ1XsxtZOUt
+/tl2qyXOYFZFCTNHmqzq0Y4rPqRcTN/GOsqDvdtvWzI/nNC7d2VavEo85lH24haM
+x0Hnx8bw1IXJ5+4ShOxAvg8xDOMtfK8goseTHs4hRvFMNb69M5M7HGqKz+D6tscU
+aU4cZeAwpX0aicOtwtU7muCs0rChNdJMLPbCya7I+ME50EzvIo2MUwYcuF/RWFyJ
+4LCbWFkKfon+Y678ilGuTj26X6IYrcDNGckqS8EdurN9or4i/+gJ8txLTdxmZSfK
+jxi+KxM4T/ayhx83AM9lk/gxn7FouzqDo0FvPv87upwDKHV+6FSUvgG0UVQdCEod
+uvzHveBc+inmhq4cGVNddz9kskp+dHdNPwB5Zk+I/xKYLlqb7HYlWsN/nnCMPO6A
+1tmJTU59AEYy7NUF1l6otKOgJHX6sFts0EvFlnjhw8yBQoZEkqmqa9qhurYlolt3
+FiS2ZWwUtp31otRShIDk8NeYjSkFa544dqUt95ZpdKlMq3EJtbhq1JgZDm5rBfUS
+dq/Hu+/VMcNowGlp0I4DpvT9vHBLDKE8eNsoPhFbnY3HX5wSiV8yTA8Nz8PiSHeR
+ZetIt4QYAr3mMxpAMJ/2O5txIKTA+qLs0EZMDxmJSbC6OpZE5rhH0xCHTNqZZ4ma
+m+6pkRQFDMYQU9yrlRp8fmgYG079YYRCBvV+oIBcBbrYw7sed1U/21ebEt04UWu0
+7AZKRar/f8jdDOft62wUvcwZAVPviDNBbP/XMfQzDShuI2uvgRwuF3PvrQ3NJTwT
+MLQ+HJ7toyuqLOYI4+N0Oug0XdwU/VQO4TipBeF1W9CsLrIIdcVQSkqyZtQqJA0M
+BDLR7/nt5Lv1Zo+XyfujazFDxTXSr9FVvFEc5mR5O9WJ+rkz9u/BBIydgGUJa6xc
+foPvV/m6JIg3g29Nlc7v/3OJ46HqaJqEPsAZuhZ+FA51M7l/+ppiikGq8xUidYjY
+4NBtXfPcNfMbJS4/IlAXKvnNIpGNF140cO1sa6P0bAm/CMODwz2rHpNRPzfoPHWn
+CID3/kOnf+OveVRsKaPiVnZfBHTLgapLr1SBzQW9RhzPBT2JWGeypMN+xfEfX8CO
+zyQL5+K61FjBG6/eVysX6VF2lMRt5jLYYM0125SL1Ea/UKdV9yrQ+Ie/ni22GqCJ
+ZlYCcbIW1dBVVKl+ch+CiOluvFbgn6YBgnHsc1aobdx8z3NSIIWdB2GsCZaOsfuU
+hH28OnR3r2LFueAU502nztJ9+SUo0Qzn4dsD8JvWX2+1ywntb/GU4isoas7oZQSe
+Je/nzezE/u3qLvGjFZyFQbEl5pLV0N3+wXGp6myrjOMyEDys1AlgdHMvQOj6bllU
+uYaVmcxF7ndHgGNVoH40Plq+AJsN5R/DUASlAu0ZrxqhFiduqMTWBI57S6FkFBYu
+IWK6wgmQ3R8NZnrRMmgfQbONFVcTORdGb4SRR/mLjMBQ81u7nM/nRw+Bx3x+/KUd
+Z/YPRVAk2PMBtKp3vLBcKSLc1Ey0080YnIsaAXW5KCspVzY95W4NSoBjISOqt7Mb
+ggoV3NMIYxLPCVMj6uCwDkivASNLgg==
+-----END PUBLIC KEY-----
+MERLINAUKEYS
+}
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-May-31] ##
@@ -1367,15 +1435,32 @@ _ValidateUSBMountPoint_()
    return 1
 }
 
+##------------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-18]    ##
+##------------------------------------------##
+# Path settings must be absolute and fit on a single config line #
+_IsValidFWDirectoryPath_()
+{
+   case "$1" in
+       /*) ;;
+       *) return 1 ;;
+   esac
+   case "$1" in
+       *[[:cntrl:]]* | *\"* | *\'* | *\\*) return 1 ;;
+   esac
+   return 0
+}
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2023-Nov-24] ##
 ##----------------------------------------##
-if USBMountPoint="$(_GetDefaultUSBMountPoint_)"
+if USBMountPoint="$(_GetDefaultUSBMountPoint_)" && _IsValidFWDirectoryPath_ "$USBMountPoint"
 then
     USBConnected="${GRNct}True${NOct}"
     readonly FW_Update_ZIP_DefaultSetupDIR="$USBMountPoint"
     readonly FW_Update_LOG_BASE_DefaultDIR="$USBMountPoint"
 else
+    USBMountPoint=""
     USBConnected="${REDct}False${NOct}"
     readonly FW_Update_ZIP_DefaultSetupDIR="/home/root"
     readonly FW_Update_LOG_BASE_DefaultDIR="$ADDONS_PATH"
@@ -1387,11 +1472,11 @@ fi
 _SetUp_FW_UpdateZIP_DirectoryPaths_()
 {
    local theDirPath=""
-   if [ $# -eq 1 ] && [ -n "$1" ] && [ -d "$1" ]
+   if [ $# -eq 1 ] && _IsValidFWDirectoryPath_ "$1" && [ -d "$1" ]
    then
        theDirPath="$1"
    else
-       theDirPath="$(Get_Custom_Setting FW_New_Update_ZIP_Directory_Path)"
+       theDirPath="$(Get_Custom_Setting FW_New_Update_ZIP_Directory_Path "$FW_Update_ZIP_DefaultSetupDIR")"
    fi
    FW_ZIP_BASE_DIR="$theDirPath"
    FW_ZIP_DIR="${FW_ZIP_BASE_DIR}/$FW_ZIP_SUBDIR"
@@ -1404,11 +1489,11 @@ _SetUp_FW_UpdateZIP_DirectoryPaths_()
 _SetUp_FW_UpdateLOG_DirectoryPaths_()
 {
    local theDirPath=""
-   if [ $# -eq 1 ] && [ -n "$1" ] && [ -d "$1" ]
+   if [ $# -eq 1 ] && _IsValidFWDirectoryPath_ "$1" && [ -d "$1" ]
    then
        theDirPath="$1"
    else
-       theDirPath="$(Get_Custom_Setting FW_New_Update_LOG_Directory_Path)"
+       theDirPath="$(Get_Custom_Setting FW_New_Update_LOG_Directory_Path "$ADDONS_PATH")"
    fi
    FW_LOG_BASE_DIR="$theDirPath"
    FW_LOG_DIR="${FW_LOG_BASE_DIR}/$FW_LOG_SUBDIR"
@@ -1630,7 +1715,7 @@ _InitCustomDefaultsConfig_()
    fi
    if ! grep -q "^FW_New_Update_LOG_Preferred_Path=" "$CONFIG_FILE"
    then
-       preferredPath="$(Get_Custom_Setting FW_New_Update_LOG_Directory_Path)"
+       preferredPath="$(Get_Custom_Setting FW_New_Update_LOG_Directory_Path "$ADDONS_PATH")"
        if [ "$(wc -l < "$CONFIG_FILE")" -lt 9 ]
        then       echo "FW_New_Update_LOG_Preferred_Path=\"${preferredPath}\"" >> "$CONFIG_FILE"
        else sed -i "9 i FW_New_Update_LOG_Preferred_Path=\"${preferredPath}\"" "$CONFIG_FILE"
@@ -1782,14 +1867,25 @@ Get_Custom_Setting()
             "FW_New_Update_Notification_Vers")
                 setting_value="$(grep -E "^$setting_type .+" "$CONFIG_FILE" | awk -F' ' '{print $2}')"
                 ;;
+            "FW_New_Update_ZIP_Directory_Path" | \
+            "FW_New_Update_LOG_Directory_Path" | \
+            "FW_New_Update_LOG_Preferred_Path")
+                # Reject missing or duplicate path settings #
+                setting_value="$(awk -v key="$setting_type" '
+                    index($0, key "=") == 1 { value=substr($0, length(key)+2); count++ }
+                    END { if (count == 1) print value }
+                ' "$CONFIG_FILE")" || setting_value=""
+                case "$setting_value" in
+                    \"*\") setting_value="${setting_value#\"}"; setting_value="${setting_value%\"}" ;;
+                    \'*\') setting_value="${setting_value#\'}"; setting_value="${setting_value%\'}" ;;
+                esac
+                _IsValidFWDirectoryPath_ "$setting_value" || setting_value=""
+                ;;
             "FW_New_Update_Postponement_Days"  | \
             "FW_New_Update_Changelog_Approval" | \
             "FW_New_Update_Expected_Run_Date"  | \
             "FW_New_Update_Cron_Job_Schedule"  | \
             "Script_Update_Cron_Job_SchedDays" | \
-            "FW_New_Update_ZIP_Directory_Path" | \
-            "FW_New_Update_LOG_Directory_Path" | \
-            "FW_New_Update_LOG_Preferred_Path" | \
             "FW_New_Update_EMail_FormatType" | \
             "FW_New_Update_EMail_CC_Name" | \
             "FW_New_Update_EMail_CC_Address")
@@ -1850,14 +1946,48 @@ Update_Custom_Settings()
                 echo "$setting_type $setting_value" > "$CONFIG_FILE"
             fi
             ;;
+        "FW_New_Update_ZIP_Directory_Path" | \
+        "FW_New_Update_LOG_Directory_Path" | \
+        "FW_New_Update_LOG_Preferred_Path")
+            _IsValidFWDirectoryPath_ "$setting_value" || return 1
+            if [ -f "$CONFIG_FILE" ]
+            then
+                oldVal="$(Get_Custom_Setting "$setting_type" "")"
+                if [ "$oldVal" != "$setting_value" ]
+                then
+                    # Replace the first entry and discard duplicate keys #
+                    local tempConfigFile="${CONFIG_FILE}.$$.TEMP"
+                    if ! cp -p "$CONFIG_FILE" "$tempConfigFile" || \
+                       ! awk -v key="$setting_type" -v val="'${setting_value}'" '
+                        index($0, key "=") == 1 {
+                            if (!found++) print key "=" val
+                            next
+                        }
+                        { print }
+                        END { if (!found) print key "=" val }
+                    ' "$CONFIG_FILE" > "$tempConfigFile" || \
+                       ! mv -f "$tempConfigFile" "$CONFIG_FILE"
+                    then
+                        rm -f "$tempConfigFile"
+                        return 1
+                    fi
+                fi
+            else
+                printf "%s='%s'\n" "$setting_type" "$setting_value" > "$CONFIG_FILE" || return 1
+            fi
+            if [ "$setting_type" = "FW_New_Update_ZIP_Directory_Path" ]
+            then
+                _SetUp_FW_UpdateZIP_DirectoryPaths_ "$setting_value"
+            elif [ "$setting_type" = "FW_New_Update_LOG_Directory_Path" ]
+            then
+                _SetUp_FW_UpdateLOG_DirectoryPaths_ "$setting_value"
+            fi
+            ;;
         "FW_New_Update_Postponement_Days"  | \
         "FW_New_Update_Changelog_Approval" | \
         "FW_New_Update_Expected_Run_Date"  | \
         "FW_New_Update_Cron_Job_Schedule"  | \
         "Script_Update_Cron_Job_SchedDays" | \
-        "FW_New_Update_ZIP_Directory_Path" | \
-        "FW_New_Update_LOG_Directory_Path" | \
-        "FW_New_Update_LOG_Preferred_Path" | \
         "FW_New_Update_EMail_FormatType" | \
         "FW_New_Update_EMail_CC_Name" | \
         "FW_New_Update_EMail_CC_Address")
@@ -1909,14 +2039,6 @@ Update_Custom_Settings()
             then
                 ScriptUpdateCronSchedDays="$setting_value"
                 _WebUI_AutoScriptUpdateCronSchedule_
-            #
-            elif [ "$setting_type" = "FW_New_Update_ZIP_Directory_Path" ]
-            then
-                _SetUp_FW_UpdateZIP_DirectoryPaths_ "$setting_value"
-            #
-            elif [ "$setting_type" = "FW_New_Update_LOG_Directory_Path" ]
-            then
-                _SetUp_FW_UpdateLOG_DirectoryPaths_ "$setting_value"
             fi
             ;;
         *)
@@ -2088,7 +2210,7 @@ _UpdateHelperJSFile_()
 ##----------------------------------------##
 _Validate_FW_UpdateLOG_DirectoryPath_()
 {
-   if [ $# -eq 0 ] || [ -z "$1" ] ; then return 1 ; fi
+   if [ $# -eq 0 ] || ! _IsValidFWDirectoryPath_ "$1" ; then return 1 ; fi
 
    local updateHelperJS=false
    if [ $# -eq 2 ] && [ "$2" = "true" ]
@@ -2215,7 +2337,7 @@ _Set_FW_UpdateLOG_DirectoryPath_()
 ##----------------------------------------##
 _Validate_FW_UpdateZIP_DirectoryPath_()
 {
-   if [ $# -eq 0 ] || [ -z "$1" ] ; then return 1 ; fi
+   if [ $# -eq 0 ] || ! _IsValidFWDirectoryPath_ "$1" ; then return 1 ; fi
 
    local updateHelperJS=false
    if [ $# -eq 2 ] && [ "$2" = "true" ]
@@ -2408,44 +2530,38 @@ readonly POST_REBOOT_SCRIPT_HOOK="[ -x $ScriptFilePath ] && $POST_REBOOT_SCRIPT_
 readonly POST_UPDATE_EMAIL_SCRIPT_JOB="$ScriptFilePath postUpdateEmail &"
 readonly POST_UPDATE_EMAIL_SCRIPT_HOOK="[ -x $ScriptFilePath ] && $POST_UPDATE_EMAIL_SCRIPT_JOB $hookScriptTagStr"
 
-##----------------------------------------##
-## Modified by Martinski W. [2026-Jun-23] ##
-##----------------------------------------##
+##------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-20] ##
+##------------------------------------------##
 _CleanUpOldLogFiles_()
 {
+    _IsValidFWDirectoryPath_ "$FW_LOG_DIR" || return 1
+    [ "$FW_LOG_DIR" = "${FW_LOG_BASE_DIR}/$FW_LOG_SUBDIR" ] || return 1
     [ ! -d "$FW_LOG_DIR" ] && return 0
-    local retCode  numLogFiles  topLogFile  savedTopLogFile=""
+    [ ! -L "$FW_LOG_DIR" ] && [ ! -L "${FW_LOG_DIR%/*}" ] || return 1
 
-    numLogFiles="$(ls -1lt "$FW_LOG_DIR"/*.log 2>/dev/null | wc -l)"
-    # Leave one log file (if any available) #
-    [ "$numLogFiles" -lt 2 ] && return 0
+    local retCode=0  logFile  topLogFile=""  oldLogFile
 
-    # Save the most recent log file #
-    topLogFile="$(ls -1t "$FW_LOG_DIR"/*.log 2>/dev/null | head -n1)"
+    # Find the most recent regular log file #
+    for logFile in "$FW_LOG_DIR"/"${MODEL_ID}"_FW_Update_*.log
+    do
+        [ -f "$logFile" ] && [ ! -L "$logFile" ] || continue
+        if [ -z "$topLogFile" ] || [ "$logFile" -nt "$topLogFile" ]
+        then topLogFile="$logFile" ; fi
+    done
+    [ -z "$topLogFile" ] && return 0
 
-    if [ -n "$topLogFile" ] && [ -s "$topLogFile" ]
-    then
-        savedTopLogFile="${topLogFile}.SAVED.$$.TEMP.LOG"
-        if ! mv -f "$topLogFile" "$savedTopLogFile" 2>/dev/null
-        then
-            return 1
+    # Delete regular logs older than 30 days, keeping the most recent #
+    for logFile in "$FW_LOG_DIR"/"${MODEL_ID}"_FW_Update_*.log
+    do
+        [ "$logFile" != "$topLogFile" ] && \
+        [ -f "$logFile" ] && [ ! -L "$logFile" ] || continue
+        if ! oldLogFile="$(/usr/bin/find "$logFile" -mtime +30 -print)"
+        then retCode=1
+        elif [ -n "$oldLogFile" ]
+        then rm -f "$logFile" || retCode=1
         fi
-    fi
-
-    # Delete logs older than 30 days #
-    /usr/bin/find -L "$FW_LOG_DIR" -name '*.log' -mtime +30 -exec rm {} \;
-    retCode="$?"
-
-    # Restore the most recent log file #
-    if [ -n "$topLogFile" ] && \
-       [ -n "$savedTopLogFile" ] && \
-       [ -s "$savedTopLogFile" ]
-    then
-        if ! mv -f "$savedTopLogFile" "$topLogFile" 2>/dev/null
-        then
-            return 1
-        fi
-    fi
+    done
     return "$retCode"
 }
 
@@ -2471,6 +2587,11 @@ if [ ! -d "$UserSelectedLogPath" ] || [ ! -r "$UserSelectedLogPath" ]; then
 fi
 
 UserPreferredLogPath="$(Get_Custom_Setting FW_New_Update_LOG_Preferred_Path)"
+if ! _IsValidFWDirectoryPath_ "$UserPreferredLogPath"
+then
+   UserPreferredLogPath="$FW_LOG_BASE_DIR"
+   Update_Custom_Settings FW_New_Update_LOG_Preferred_Path "$UserPreferredLogPath"
+fi
 if echo "$UserPreferredLogPath" | grep -qE "^(/tmp/mnt/|/tmp/opt/|/opt/)" && \
    _ValidateUSBMountPoint_ "$UserPreferredLogPath" && \
    [ "$UserPreferredLogPath" != "$FW_LOG_BASE_DIR" ]
@@ -3100,6 +3221,112 @@ _Get_GnutonWebUpdate_ScriptVersTag_()
     [ $? -ne 0 ] && echo 0
 }
 
+##------------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-22]    ##
+##------------------------------------------##
+# Verify SIGMON release signatures using native OpenSSL. #
+_VerifyReleaseSignature_()
+(
+    [ "$#" -eq 2 ] && [ -f "$1" ] && [ ! -L "$1" ] || exit 1
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    LC_ALL=C
+    export PATH LC_ALL
+    unset LD_LIBRARY_PATH OPENSSL_CONF OPENSSL_MODULES
+    umask 077
+    local sigFile="$1"  html=0  sigDir  sigLines  pqStart  pqEnd
+    local ecStart  ecEnd  sigLast  opensslVers  pqRequired  sigType
+
+    case "$2" in
+        sh) ;;
+        asp) html=1 ;;
+        *) exit 1 ;;
+    esac
+
+    # OpenSSL 3.5+ must verify both signatures, even if its PQ provider fails. #
+    opensslVers="$(openssl version 2>/dev/null)" || exit 1
+    pqRequired="$(printf '%s\n' "$opensslVers" | awk '
+        $1 == "OpenSSL" && $2 ~ /^[0-9]+\.[0-9]+\./ {
+            split($2, v, ".")
+            print (v[1] > 3 || (v[1] == 3 && v[2] >= 5)) ? "yes" : "no"
+        }')"
+    case "$pqRequired" in yes|no) ;; *) exit 1 ;; esac
+
+    sigDir="$(_PGP_PrivateDir_)" || exit 1
+    trap "rm -rf '$sigDir'" EXIT
+    trap 'exit 1' HUP INT QUIT TERM
+
+    # The ECDSA signature includes the ML-DSA signature block. #
+    sigLines="$(awk '
+        $0 == "#-----BEGIN ML-DSA-87 SIGNATURE-----" {p=NR; a++}
+        $0 == "#-----END ML-DSA-87 SIGNATURE-----"   {q=NR; b++}
+        $0 == "#-----BEGIN SIGNATURE-----"           {c=NR; d++}
+        $0 == "#-----END SIGNATURE-----"             {e=NR; f++}
+        END {
+            if (a!=1 || b!=1 || d!=1 || f!=1 || p+1>=q || c+1>=e)
+                exit 1
+            print p, q, c, e, NR
+        }' "$sigFile")" || exit 1
+    set -- $sigLines
+    [ "$#" -eq 5 ] || exit 1
+    pqStart="$1" ; pqEnd="$2" ; ecStart="$3" ; ecEnd="$4" ; sigLast="$5"
+    [ "$ecStart" -eq "$((pqEnd + 1 + 2 * html))" ] && \
+    [ "$sigLast" -eq "$((ecEnd + html))" ] && \
+    [ "$(wc -l < "$sigFile")" -eq "$sigLast" ] || exit 1
+
+    if [ "$html" -eq 1 ]
+    then
+        [ "$pqStart" -gt 1 ] && \
+        [ "$(sed -n "$((pqStart - 1))p" "$sigFile")" = '<!--' ] && \
+        [ "$(sed -n "$((pqEnd + 1))p" "$sigFile")" = '-->' ] && \
+        [ "$(sed -n "$((ecStart - 1))p" "$sigFile")" = '<!--' ] && \
+        [ "$(tail -n1 "$sigFile")" = '-->' ] || exit 1
+    fi
+
+    # Decode the exact trailing signature blocks. #
+    for sigType in pq ec
+    do
+        if [ "$sigType" = pq ]
+        then set -- "$pqStart" "$pqEnd"
+        else set -- "$ecStart" "$ecEnd"
+        fi
+        awk -v first="$1" -v last="$2" '
+            NR > first && NR < last {
+                if ($0 !~ /^#[A-Za-z0-9+\/]+=?=?$/ || length($0)>65)
+                    bad=1
+                printf "%s", substr($0,2)
+            }
+            END {if (bad) exit 1}' "$sigFile" > "$sigDir/$sigType.b64" || exit 1
+        openssl base64 -d -A -in "$sigDir/$sigType.b64" \
+            -out "$sigDir/$sigType.sig" 2>/dev/null || exit 1
+        openssl base64 -A -in "$sigDir/$sigType.sig" \
+            -out "$sigDir/$sigType.check" 2>/dev/null || exit 1
+        cmp -s "$sigDir/$sigType.b64" "$sigDir/$sigType.check" || exit 1
+        [ -s "$sigDir/$sigType.sig" ] || exit 1
+    done
+    [ "$(wc -c < "$sigDir/pq.sig")" -eq 4627 ] || exit 1
+
+    _ReleasePublicKeys_ | awk -v dir="$sigDir" '
+        /^-----BEGIN PUBLIC KEY-----$/ {n++}
+        n==1 {print > (dir "/ec.pem")}
+        n==2 {print > (dir "/pq.pem")}
+        END {if (n!=2) exit 1}' || exit 1
+
+    head -n "$((ecStart - 1 - html))" "$sigFile" > "$sigDir/body" || exit 1
+    openssl dgst -sha512 -verify "$sigDir/ec.pem" \
+        -signature "$sigDir/ec.sig" "$sigDir/body" >/dev/null 2>&1 || exit 1
+    if [ "$pqRequired" = yes ]
+    then
+        head -n "$((pqStart - 1 - html))" "$sigFile" > "$sigDir/body" || exit 1
+        openssl pkeyutl -verify -pubin -inkey "$sigDir/pq.pem" -rawin \
+            -in "$sigDir/body" -sigfile "$sigDir/pq.sig" >/dev/null 2>&1 || exit 1
+        Say "ECDSA P-521 and ML-DSA-87 signature checks passed successfully."
+    else
+        Say "ECDSA P-521 signature check passed successfully."
+        Say "ML-DSA-87 signature verification is not supported by this F/W version."
+    fi
+    exit 0
+)
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2025-Feb-15] ##
 ##----------------------------------------##
@@ -3134,6 +3361,12 @@ _CurlFileDownload_()
    if [ "$curlRetCode" -eq 0 ] && \
       [ -z "$httpStatusSTR" ] && [ -s "$tempFilePathDL" ]
    then
+       if [ -n "${4:-}" ] && ! _VerifyReleaseSignature_ "$tempFilePathDL" "$4"
+       then
+           Say "${REDct}**ERROR**${NOct}: Digital signature check for [$1] failed."
+           rm -f "$tempFilePathDL" "$curlErrLogFPath" "$curlTmpLogFPath"
+           return 1
+       fi
        if [ "$1" = "$SCRIPT_WEB_ASP_FILE" ] && \
           [ -f "$2" ] && [ -f "$TEMP_MENU_TREE" ] && \
           ! diff -q "$tempFilePathDL" "$2" >/dev/null 2>&1
@@ -3146,7 +3379,9 @@ _CurlFileDownload_()
            rm -f "$tempFilePathDL"
        fi
    else
-       if [ "$curlRetCode" -eq 0 ] && [ -n "$httpStatusSTR" ]
+       if [ "$curlRetCode" -eq 0 ] && [ -z "$httpStatusSTR" ]
+       then returnCODE=1 ; statusSTRx="Empty download"
+       elif [ "$curlRetCode" -eq 0 ]
        then
            returnCODE="$(echo "$httpStatusSTR" | awk -F' ' '{print $2}')"
            statusSTRx="HTTP Status Code: $returnCODE"
@@ -3162,11 +3397,11 @@ _CurlFileDownload_()
    return "$returnCODE"
 }
 
-##------------------------------------------##
-## Added by ExtremeFiretop [2026-Dec-09]    ##
-##------------------------------------------##
+##---------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-18]    ##
+##---------------------------------------------##
 # Download a production script from a version-pinned GitHub Release asset.
-# Validate the downloaded script's asset type before replacing the installed script.
+# Separate install/update URLs count download events without role markers.
 # This provides aggregate GitHub# download counts without adding a third-party redirect service
 # or a persistent client identifier.
 _DownloadReleaseScriptAsset_()
@@ -3189,8 +3424,16 @@ _DownloadReleaseScriptAsset_()
    rm -f "$tempScriptPath"
 
    if ! _CurlFileDownload_ "$assetName" "$tempScriptPath" \
-        "${releaseBaseURL}/${assetName}"
+        "${releaseBaseURL}/${assetName}" sh
    then
+       rm -f "$tempScriptPath"
+       return 1
+   fi
+
+   if ! grep -Fxq "readonly SCRIPT_VERSION=$releaseVersion" "$tempScriptPath" || \
+      ! grep -Fxq 'SCRIPT_BRANCH="master"' "$tempScriptPath"
+   then
+       Say "${REDct}**ERROR**${NOct}: Downloaded $SCRIPT_NAME script does not match the requested release."
        rm -f "$tempScriptPath"
        return 1
    fi
@@ -3209,7 +3452,7 @@ _DownloadReleaseScriptAsset_()
 _DownloadScriptFiles_()
 {
    local retCode=0  isUpdateAction  updatedWebUIPage  webUIUpdateNeeded  theWebPage
-   local scriptDownloadOK=false  releaseVersion
+   local scriptDownloadOK=false  releaseVersion  webAspURL  webAspSigType=""
    local versionDestPath="$SCRIPT_VERPATH"
    local webAspDestPath="$SCRIPT_WEB_ASP_PATH"
    local scriptDestPath="$ScriptFilePath"
@@ -3249,10 +3492,26 @@ _DownloadScriptFiles_()
        Say "${REDct}**ERROR**${NOct}: Unable to download latest version file for $SCRIPT_NAME."
    fi
 
-   if "$mountWebGUI_OK" && \
-      _CurlFileDownload_ "$SCRIPT_WEB_ASP_FILE" "$webAspDestPath"
+   webAspURL="${SCRIPT_URL_REPO}/$SCRIPT_WEB_ASP_FILE"
+   if [ "$SCRIPT_BRANCH" = "master" ]
    then
-       dos2unix "$webAspDestPath"
+       releaseVersion="$(head -n1 "$versionDestPath" 2>/dev/null)"
+       if [ -z "$releaseVersion" ] || \
+          { "$isUpdateAction" && [ -n "$DLRepoVersion" ] && [ "$DLRepoVersion" != "$releaseVersion" ] ; }
+       then
+           Say "${REDct}**ERROR**${NOct}: Unable to identify the requested $SCRIPT_NAME release."
+           if "$isUpdateAction"
+           then rm -f "$stagedVersionPath" "$stagedWebAspPath" "$stagedScriptPath" ; fi
+           return 1
+       fi
+       webAspURL="${SCRIPT_URL_BASE}/${releaseVersion}/$SCRIPT_WEB_ASP_FILE"
+       webAspSigType="asp"
+   fi
+
+   if "$mountWebGUI_OK" && \
+      _CurlFileDownload_ "$SCRIPT_WEB_ASP_FILE" "$webAspDestPath" "$webAspURL" "$webAspSigType"
+   then
+       [ "$SCRIPT_BRANCH" = "master" ] || dos2unix "$webAspDestPath"
        chmod 664 "$webAspDestPath"
 
        if "$isUpdateAction"
@@ -3287,28 +3546,23 @@ _DownloadScriptFiles_()
    then
        if "$isUpdateAction"
        then
-           releaseVersion="$DLRepoVersion"
-           [ -z "$releaseVersion" ] && releaseVersion="$(head -n1 "$versionDestPath")"
            if _DownloadReleaseScriptAsset_ update "$releaseVersion" "$scriptDestPath"
            then scriptDownloadOK=true
            fi
-       elif [ "$RELEASE_ASSET_KIND" = "install" ]
+       elif [ "${2:-}" = "--count-install" ]
        then
-           # The bootstrap itself was the counted install asset. Do not fetch
-           # the same asset a second time and inflate the install counter.
-           scriptDownloadOK=true
-       else
-           releaseVersion="$(head -n1 "$SCRIPT_VERPATH")"
+           # For a raw-source bootstrap only: request one counted installer.
+           # Existing counted AMTM/manual bootstraps must not use this flag.
            if _DownloadReleaseScriptAsset_ install "$releaseVersion" "$ScriptFilePath"
-           then
-               scriptDownloadOK=true
+           then scriptDownloadOK=true
+           fi
+       else
+           # AMTM/manual setup already downloaded the counted install asset.
+           # Reuse the bootstrap instead of requesting it twice.
+           if _VerifyReleaseSignature_ "$ScriptFilePath" sh
+           then scriptDownloadOK=true
            else
-               # Preserve compatibility with a short release-publication race
-               # or an older AMTM bootstrap by falling back to the raw script.
-               Say "${YLWct}*WARNING*${NOct}: Counted install asset unavailable; falling back to repository source."
-               if _CurlFileDownload_ "${SCRIPT_NAME}.sh" "$ScriptFilePath"
-               then scriptDownloadOK=true
-               fi
+               Say "${REDct}**ERROR**${NOct}: Existing installation bootstrap is missing or its digital signature is invalid."
            fi
        fi
    elif _CurlFileDownload_ "${SCRIPT_NAME}.sh" "$scriptDestPath"
@@ -3318,7 +3572,7 @@ _DownloadScriptFiles_()
 
    if "$scriptDownloadOK"
    then
-       dos2unix "$scriptDestPath"
+       [ "$SCRIPT_BRANCH" = "master" ] || dos2unix "$scriptDestPath"
        chmod 755 "$scriptDestPath"
    else
        retCode=1
@@ -11675,14 +11929,21 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     check_memory_and_prompt_reboot "$requiredRAM_kb" "$availableRAM_kb"
 
     ##------------------------------------------##
-    ## Modified by ExtremeFiretop [2024-Dec-21] ##
+    ## Modified by ExtremeFiretop [2026-Dec-22] ##
     ##------------------------------------------##
-    pure_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -iv 'rog')"
-    # Detect ROG firmware file #
-    rog_file="$(ls | grep -i '_rog_')"
+    # Detect Pure and ROG firmware files #
+    pure_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -iE '[_-]nonrog[_-]')"
+    rog_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -iE '[_-]rog[_-]')"
+    if [ -n "$pure_file" ]
+    then
+        if [ -z "$rog_file" ]
+        then rog_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -ivE '[_-]nonrog[_-]')" ; fi
+    else
+        pure_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -ivE '[_-]rog[_-]')"
+    fi
 
-    # Check if a ROG build is present #
-    if [ -n "$rog_file" ]
+    # Check if a ROG build is present or Pure is explicitly marked #
+    if [ -n "$rog_file" ] || printf '%s\n' "$pure_file" | grep -iqE '[_-]nonrog[_-]'
     then
         # Fetch the previous choice from the settings file
         previous_choice="$(Get_Custom_Setting "ROGBuild")"
@@ -11721,6 +11982,14 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
         # No ROG build found, use the pure build
         Say "No ROG build found. Skipping."
         firmware_file="$pure_file"
+    fi
+
+    if [ ! -f "$firmware_file" ] || [ -L "$firmware_file" ]
+    then
+        Say "**ERROR**: Unable to identify the selected firmware image."
+        "$inMenuMode" && _WaitForEnterKey_ "$theMenuReturnPromptMsg"
+        _Reset_LEDs_
+        return 1
     fi
 
     ##------------------------------------------##
@@ -12158,7 +12427,8 @@ _CheckDNSResolutionForHost_()
    do
        if nslookup "$dnsHost" >/dev/null 2>&1
        then
-           Say "DNS resolution for $dnsHost succeeded."
+           if [ "${2:-}" != "quiet" ] || [ "$dnsAttemptNUM" -gt 0 ]
+           then Say "DNS resolution for $dnsHost succeeded." ; fi
            return 0
        fi
 
@@ -12532,7 +12802,7 @@ _DoInstallation_()
    _InitHelperJSFile_
    _SetVersionSharedSettings_ local "$SCRIPT_VERSION"
    _SetVersionSharedSettings_ server "$SCRIPT_VERSION"
-   if ! _DownloadScriptFiles_ install
+   if ! _DownloadScriptFiles_ install "${1:-}"
    then
        Say "${REDct}**ERROR**${NOct}: Unable to download all required $SCRIPT_NAME installation files."
        Say "Installation aborted."
@@ -14191,9 +14461,9 @@ _DoInitializationStartup_()
    _SetDefaultBuildType_
 }
 
-##----------------------------------------##
-## Modified by Martinski W. [2026-Jun-11] ##
-##----------------------------------------##
+##------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-16] ##
+##------------------------------------------##
 #######################################################################
 # TEMPORARY hack to check if the Gnuton F/W built-in 'webs_update.sh' 
 # script is the most recent version that includes required fixes.
@@ -14218,6 +14488,10 @@ _Gnuton_Check_Webs_Update_Script_()
    # Get local VERSTAG (if any) #
    localVersTag="$(_Get_GnutonWebUpdate_ScriptVersTag_ "$FW_UpdateCheckScript")"
    [ -z "$localVersTag" ] && localVersTag=0
+
+   # Wait for DNS resolution before attempting the GNUton patch download #
+   if ! _CheckDNSResolutionForHost_ "raw.githubusercontent.com" quiet
+   then return 1 ; fi
 
    # Get the fixed version of the script targeted for Gnuton F/W #
    if _CurlFileDownload_ "gnuton_webs_update.sh" "$dwnldGnutonWebsUpdateFilePath"
@@ -14429,7 +14703,7 @@ then
            ;;
        startup) _DoStartupInit_
            ;;
-       install) _DoInstallation_
+       install) _DoInstallation_ "${2:-}"
            ;;
        uninstall) _DoUnInstallation_
            ;;
