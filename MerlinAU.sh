@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.6
-readonly SCRIPT_VERSTAG="26122202"
+readonly SCRIPT_VERSTAG="26122205"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -73,6 +73,76 @@ l85rpaZO8GH3ko3Y0eMD2Mrm7Gdq2kiduEN6eyn3bzlZ/XGmxCRq3h1Zyv9oeubc
 SS3I9fGGIV3gChiB9OA5P+ttgFP5hPEmAXrU2rZgIEpsNrTCaYOyZvmB4sQtHjN8
 JUplYnqxWk9yKSiggMZTZoUCAwEAAQ==
 -----END PUBLIC KEY-----'
+
+# MerlinAU Release Signing Keys #
+_ReleasePublicKeys_()
+{
+    cat <<'MERLINAUKEYS'
+-----BEGIN PUBLIC KEY-----
+MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBO8d8wTJ35NzFoATQXglRLEsKDoIH
+g0y2cND6HNLgw/jWfvfmx4cJtrf41/xm4r1AlbbrTvnaKXuOyJ1WmOaai5MABVrQ
+fWdPJZ5Bo2Q1NPBD0F4eIfvUpKirQotSBJu1QK0ssHGPLvoz7u8aThrdEr2aVtjD
+uOgscoJep5LGUI9D0g4=
+-----END PUBLIC KEY-----
+-----BEGIN PUBLIC KEY-----
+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
+ggoV3NMIYxLPCVMj6uCwDkivASNLgg==
+-----END PUBLIC KEY-----
+MERLINAUKEYS
+}
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-May-31] ##
@@ -3151,6 +3221,112 @@ _Get_GnutonWebUpdate_ScriptVersTag_()
     [ $? -ne 0 ] && echo 0
 }
 
+##------------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-22]    ##
+##------------------------------------------##
+# Verify SIGMON release signatures using native OpenSSL. #
+_VerifyReleaseSignature_()
+(
+    [ "$#" -eq 2 ] && [ -f "$1" ] && [ ! -L "$1" ] || exit 1
+    PATH=/bin:/usr/bin:/sbin:/usr/sbin
+    LC_ALL=C
+    export PATH LC_ALL
+    unset LD_LIBRARY_PATH OPENSSL_CONF OPENSSL_MODULES
+    umask 077
+    local sigFile="$1"  html=0  sigDir  sigLines  pqStart  pqEnd
+    local ecStart  ecEnd  sigLast  opensslVers  pqRequired  sigType
+
+    case "$2" in
+        sh) ;;
+        asp) html=1 ;;
+        *) exit 1 ;;
+    esac
+
+    # OpenSSL 3.5+ must verify both signatures, even if its PQ provider fails. #
+    opensslVers="$(openssl version 2>/dev/null)" || exit 1
+    pqRequired="$(printf '%s\n' "$opensslVers" | awk '
+        $1 == "OpenSSL" && $2 ~ /^[0-9]+\.[0-9]+\./ {
+            split($2, v, ".")
+            print (v[1] > 3 || (v[1] == 3 && v[2] >= 5)) ? "yes" : "no"
+        }')"
+    case "$pqRequired" in yes|no) ;; *) exit 1 ;; esac
+
+    sigDir="$(_PGP_PrivateDir_)" || exit 1
+    trap "rm -rf '$sigDir'" EXIT
+    trap 'exit 1' HUP INT QUIT TERM
+
+    # The ECDSA signature includes the ML-DSA signature block. #
+    sigLines="$(awk '
+        $0 == "#-----BEGIN ML-DSA-87 SIGNATURE-----" {p=NR; a++}
+        $0 == "#-----END ML-DSA-87 SIGNATURE-----"   {q=NR; b++}
+        $0 == "#-----BEGIN SIGNATURE-----"           {c=NR; d++}
+        $0 == "#-----END SIGNATURE-----"             {e=NR; f++}
+        END {
+            if (a!=1 || b!=1 || d!=1 || f!=1 || p+1>=q || c+1>=e)
+                exit 1
+            print p, q, c, e, NR
+        }' "$sigFile")" || exit 1
+    set -- $sigLines
+    [ "$#" -eq 5 ] || exit 1
+    pqStart="$1" ; pqEnd="$2" ; ecStart="$3" ; ecEnd="$4" ; sigLast="$5"
+    [ "$ecStart" -eq "$((pqEnd + 1 + 2 * html))" ] && \
+    [ "$sigLast" -eq "$((ecEnd + html))" ] && \
+    [ "$(wc -l < "$sigFile")" -eq "$sigLast" ] || exit 1
+
+    if [ "$html" -eq 1 ]
+    then
+        [ "$pqStart" -gt 1 ] && \
+        [ "$(sed -n "$((pqStart - 1))p" "$sigFile")" = '<!--' ] && \
+        [ "$(sed -n "$((pqEnd + 1))p" "$sigFile")" = '-->' ] && \
+        [ "$(sed -n "$((ecStart - 1))p" "$sigFile")" = '<!--' ] && \
+        [ "$(tail -n1 "$sigFile")" = '-->' ] || exit 1
+    fi
+
+    # Decode the exact trailing signature blocks. #
+    for sigType in pq ec
+    do
+        if [ "$sigType" = pq ]
+        then set -- "$pqStart" "$pqEnd"
+        else set -- "$ecStart" "$ecEnd"
+        fi
+        awk -v first="$1" -v last="$2" '
+            NR > first && NR < last {
+                if ($0 !~ /^#[A-Za-z0-9+\/]+=?=?$/ || length($0)>65)
+                    bad=1
+                printf "%s", substr($0,2)
+            }
+            END {if (bad) exit 1}' "$sigFile" > "$sigDir/$sigType.b64" || exit 1
+        openssl base64 -d -A -in "$sigDir/$sigType.b64" \
+            -out "$sigDir/$sigType.sig" 2>/dev/null || exit 1
+        openssl base64 -A -in "$sigDir/$sigType.sig" \
+            -out "$sigDir/$sigType.check" 2>/dev/null || exit 1
+        cmp -s "$sigDir/$sigType.b64" "$sigDir/$sigType.check" || exit 1
+        [ -s "$sigDir/$sigType.sig" ] || exit 1
+    done
+    [ "$(wc -c < "$sigDir/pq.sig")" -eq 4627 ] || exit 1
+
+    _ReleasePublicKeys_ | awk -v dir="$sigDir" '
+        /^-----BEGIN PUBLIC KEY-----$/ {n++}
+        n==1 {print > (dir "/ec.pem")}
+        n==2 {print > (dir "/pq.pem")}
+        END {if (n!=2) exit 1}' || exit 1
+
+    head -n "$((ecStart - 1 - html))" "$sigFile" > "$sigDir/body" || exit 1
+    openssl dgst -sha512 -verify "$sigDir/ec.pem" \
+        -signature "$sigDir/ec.sig" "$sigDir/body" >/dev/null 2>&1 || exit 1
+    if [ "$pqRequired" = yes ]
+    then
+        head -n "$((pqStart - 1 - html))" "$sigFile" > "$sigDir/body" || exit 1
+        openssl pkeyutl -verify -pubin -inkey "$sigDir/pq.pem" -rawin \
+            -in "$sigDir/body" -sigfile "$sigDir/pq.sig" >/dev/null 2>&1 || exit 1
+        Say "ECDSA P-521 and ML-DSA-87 signature checks passed successfully."
+    else
+        Say "ECDSA P-521 signature check passed successfully."
+        Say "ML-DSA-87 signature verification is not supported by this F/W version."
+    fi
+    exit 0
+)
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2025-Feb-15] ##
 ##----------------------------------------##
@@ -3185,6 +3361,12 @@ _CurlFileDownload_()
    if [ "$curlRetCode" -eq 0 ] && \
       [ -z "$httpStatusSTR" ] && [ -s "$tempFilePathDL" ]
    then
+       if [ -n "${4:-}" ] && ! _VerifyReleaseSignature_ "$tempFilePathDL" "$4"
+       then
+           Say "${REDct}**ERROR**${NOct}: Digital signature check for [$1] failed."
+           rm -f "$tempFilePathDL" "$curlErrLogFPath" "$curlTmpLogFPath"
+           return 1
+       fi
        if [ "$1" = "$SCRIPT_WEB_ASP_FILE" ] && \
           [ -f "$2" ] && [ -f "$TEMP_MENU_TREE" ] && \
           ! diff -q "$tempFilePathDL" "$2" >/dev/null 2>&1
@@ -3240,8 +3422,16 @@ _DownloadReleaseScriptAsset_()
    rm -f "$tempScriptPath"
 
    if ! _CurlFileDownload_ "$assetName" "$tempScriptPath" \
-        "${releaseBaseURL}/${assetName}"
+        "${releaseBaseURL}/${assetName}" sh
    then
+       rm -f "$tempScriptPath"
+       return 1
+   fi
+
+   if ! grep -Fxq "readonly SCRIPT_VERSION=$releaseVersion" "$tempScriptPath" || \
+      ! grep -Fxq 'SCRIPT_BRANCH="master"' "$tempScriptPath"
+   then
+       Say "${REDct}**ERROR**${NOct}: Downloaded $SCRIPT_NAME script does not match the requested release."
        rm -f "$tempScriptPath"
        return 1
    fi
@@ -3260,7 +3450,7 @@ _DownloadReleaseScriptAsset_()
 _DownloadScriptFiles_()
 {
    local retCode=0  isUpdateAction  updatedWebUIPage  webUIUpdateNeeded  theWebPage
-   local scriptDownloadOK=false  releaseVersion
+   local scriptDownloadOK=false  releaseVersion  webAspURL  webAspSigType=""
    local versionDestPath="$SCRIPT_VERPATH"
    local webAspDestPath="$SCRIPT_WEB_ASP_PATH"
    local scriptDestPath="$ScriptFilePath"
@@ -3300,10 +3490,26 @@ _DownloadScriptFiles_()
        Say "${REDct}**ERROR**${NOct}: Unable to download latest version file for $SCRIPT_NAME."
    fi
 
-   if "$mountWebGUI_OK" && \
-      _CurlFileDownload_ "$SCRIPT_WEB_ASP_FILE" "$webAspDestPath"
+   webAspURL="${SCRIPT_URL_REPO}/$SCRIPT_WEB_ASP_FILE"
+   if [ "$SCRIPT_BRANCH" = "master" ]
    then
-       dos2unix "$webAspDestPath"
+       releaseVersion="$(head -n1 "$versionDestPath" 2>/dev/null)"
+       if [ -z "$releaseVersion" ] || \
+          { "$isUpdateAction" && [ -n "$DLRepoVersion" ] && [ "$DLRepoVersion" != "$releaseVersion" ] ; }
+       then
+           Say "${REDct}**ERROR**${NOct}: Unable to identify the requested $SCRIPT_NAME release."
+           if "$isUpdateAction"
+           then rm -f "$stagedVersionPath" "$stagedWebAspPath" "$stagedScriptPath" ; fi
+           return 1
+       fi
+       webAspURL="${SCRIPT_URL_BASE}/${releaseVersion}/$SCRIPT_WEB_ASP_FILE"
+       webAspSigType="asp"
+   fi
+
+   if "$mountWebGUI_OK" && \
+      _CurlFileDownload_ "$SCRIPT_WEB_ASP_FILE" "$webAspDestPath" "$webAspURL" "$webAspSigType"
+   then
+       [ "$SCRIPT_BRANCH" = "master" ] || dos2unix "$webAspDestPath"
        chmod 664 "$webAspDestPath"
 
        if "$isUpdateAction"
@@ -3338,8 +3544,6 @@ _DownloadScriptFiles_()
    then
        if "$isUpdateAction"
        then
-           releaseVersion="$DLRepoVersion"
-           [ -z "$releaseVersion" ] && releaseVersion="$(head -n1 "$versionDestPath")"
            if _DownloadReleaseScriptAsset_ update "$releaseVersion" "$scriptDestPath"
            then scriptDownloadOK=true
            fi
@@ -3347,24 +3551,16 @@ _DownloadScriptFiles_()
        then
            # For a raw-source bootstrap only: request one counted installer.
            # Existing counted AMTM/manual bootstraps must not use this flag.
-           releaseVersion="$(head -n1 "$SCRIPT_VERPATH")"
            if _DownloadReleaseScriptAsset_ install "$releaseVersion" "$ScriptFilePath"
-           then
-               scriptDownloadOK=true
-           else
-               # Preserve the existing raw-source fallback on release failure.
-               Say "${YLWct}*WARNING*${NOct}: Counted install asset unavailable; falling back to repository source."
-               if _CurlFileDownload_ "${SCRIPT_NAME}.sh" "$ScriptFilePath"
-               then scriptDownloadOK=true
-               fi
+           then scriptDownloadOK=true
            fi
        else
            # AMTM/manual setup already downloaded the counted install asset.
            # Reuse the bootstrap instead of requesting it twice.
-           if [ -s "$ScriptFilePath" ] && [ ! -L "$ScriptFilePath" ]
+           if _VerifyReleaseSignature_ "$ScriptFilePath" sh
            then scriptDownloadOK=true
            else
-               Say "${REDct}**ERROR**${NOct}: Existing installation bootstrap is missing or invalid."
+               Say "${REDct}**ERROR**${NOct}: Existing installation bootstrap is missing or its digital signature is invalid."
            fi
        fi
    elif _CurlFileDownload_ "${SCRIPT_NAME}.sh" "$scriptDestPath"
@@ -3374,7 +3570,7 @@ _DownloadScriptFiles_()
 
    if "$scriptDownloadOK"
    then
-       dos2unix "$scriptDestPath"
+       [ "$SCRIPT_BRANCH" = "master" ] || dos2unix "$scriptDestPath"
        chmod 755 "$scriptDestPath"
    else
        retCode=1
