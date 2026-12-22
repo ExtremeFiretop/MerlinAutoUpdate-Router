@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Dec-20
+# Last Modified: 2026-Dec-22
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.6
-readonly SCRIPT_VERSTAG="26122018"
+readonly SCRIPT_VERSTAG="26122202"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -11731,17 +11731,17 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     check_memory_and_prompt_reboot "$requiredRAM_kb" "$availableRAM_kb"
 
     ##------------------------------------------##
-    ## Modified by ExtremeFiretop [2026-Dec-20] ##
+    ## Modified by ExtremeFiretop [2026-Dec-22] ##
     ##------------------------------------------##
     # Detect Pure and ROG firmware files #
-    pure_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -i '_nonrog_')"
-    rog_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -i '_rog_')"
+    pure_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -iE '[_-]nonrog[_-]')"
+    rog_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -iE '[_-]rog[_-]')"
     if [ -n "$pure_file" ]
     then
         if [ -z "$rog_file" ]
-        then rog_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -iv '_nonrog_')" ; fi
+        then rog_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -ivE '[_-]nonrog[_-]')" ; fi
     else
-        pure_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -iv '_rog_')"
+        pure_file="$(ls -1 | grep -iE '.*[.](w|pkgtb)$' | grep -ivE '[_-]rog[_-]')"
     fi
 
     # Check if a ROG build is present or Pure is explicitly marked #
