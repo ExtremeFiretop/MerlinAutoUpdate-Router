@@ -38,9 +38,16 @@ prepare()
     for file in MerlinAU.sh MerlinAU.asp; do check_unsigned "$source/$file"; done
     [ "$(grep -c '^readonly SCRIPT_VERSION=' "$source/MerlinAU.sh")" = 1 ] ||
         fail "Expected one SCRIPT_VERSION assignment."
-    [ "$(grep -c '^SCRIPT_BRANCH=' "$source/MerlinAU.sh")" = 1 ] &&
-    grep -Fxq 'SCRIPT_BRANCH="dev"' "$source/MerlinAU.sh" ||
-        fail "Expected development branch configuration."
+    [ "$(grep -c '^SCRIPT_BRANCH=' "$source/MerlinAU.sh")" = 1 ] ||
+        fail "Expected one SCRIPT_BRANCH assignment."
+    # A merge candidate can inherit the production setting from main.
+    if [ "${3:-}" = merge ]; then
+        grep -Eq '^SCRIPT_BRANCH="(dev|master)"$' "$source/MerlinAU.sh" ||
+            fail "Unexpected merged branch configuration."
+    else
+        grep -Fxq 'SCRIPT_BRANCH="dev"' "$source/MerlinAU.sh" ||
+            fail "Expected development branch configuration."
+    fi
 
     mkdir -p "$output"
     for file in MerlinAU.sh MerlinAU.asp version.txt; do
@@ -156,9 +163,10 @@ verify()
     trap - EXIT
 }
 
-[ "$#" -eq 3 ] || fail "Usage: $0 prepare|verify EXPECTED_SOURCE OUTPUT_OR_SIGNED"
+[ "$#" -eq 3 ] || fail "Usage: $0 prepare|prepare-merge|verify EXPECTED_SOURCE OUTPUT_OR_SIGNED"
 case "$1" in
     prepare) prepare "$2" "$3" ;;
+    prepare-merge) prepare "$2" "$3" merge ;;
     verify) verify "$2" "$3" ;;
     *) fail "Unknown action: $1" ;;
 esac

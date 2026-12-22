@@ -22,7 +22,7 @@ jobs:
 
       - name: Verify Signed Production Files
         run: |
-          bash .github/scripts/release-assets.sh prepare . "$RUNNER_TEMP/production"
+          bash .github/scripts/release-assets.sh prepare-merge . "$RUNNER_TEMP/production"
           bash .github/scripts/release-assets.sh verify "$RUNNER_TEMP/production" release
 
   tag-and-release:
@@ -49,7 +49,7 @@ jobs:
           # Verify the exact merged commit, not a later version of main.
           git fetch origin main
           test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
-          bash .github/scripts/release-assets.sh prepare . "$RUNNER_TEMP/production"
+          bash .github/scripts/release-assets.sh prepare-merge . "$RUNNER_TEMP/production"
           bash .github/scripts/release-assets.sh verify "$RUNNER_TEMP/production" release
           NEXT_TAG=$(head -n 1 version.txt)
           echo "Next version tag: $NEXT_TAG"
