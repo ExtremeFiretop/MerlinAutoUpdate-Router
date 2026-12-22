@@ -11745,7 +11745,7 @@ Please manually update to version ${GRNct}${MinSupportedFirmwareVers}${NOct} or 
     fi
 
     # Check if a ROG build is present or Pure is explicitly marked #
-    if [ -n "$rog_file" ] || printf '%s\n' "$pure_file" | grep -iq '_nonrog_'
+    if [ -n "$rog_file" ] || printf '%s\n' "$pure_file" | grep -iqE '[_-]nonrog[_-]'
     then
         # Fetch the previous choice from the settings file
         previous_choice="$(Get_Custom_Setting "ROGBuild")"
