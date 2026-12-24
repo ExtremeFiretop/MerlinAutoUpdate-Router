@@ -207,6 +207,7 @@ if [ "$SCRIPT_BRANCH" = "master" ]
 then readonly branchxStr_TAG="[Branch: $SCRIPT_BRANCH]"
 else readonly branchxStr_TAG="[Branch: development]"
 fi
+readonly INSTALLED_SCRIPT_BRANCH="$SCRIPT_BRANCH"
 readonly versionDev_TAG="${SCRIPT_VERSION}_${SCRIPT_VERSTAG}"
 
 ##----------------------------------------##
@@ -3200,14 +3201,20 @@ _GetDLScriptVersion_()
     if [ $# -eq 0 ] || [ -z "$1" ] || [ ! -s "$1" ]
     then echo ; return 1 ; fi
 
-    local DLversBuildNum=0
-    if [ "$(wc -l < "$1")" -eq 2 ]
-    then
-        DLversBuildNum="$(tail -n1 "$1")"
-        [ -z "$DLversBuildNum" ] && DLversBuildNum=0
-    fi
-    echo "$(head -n1 "$1")|$DLversBuildNum"
-    return 0
+    # Validate the entire file before returning any text to the WebUI.
+    [ "$(wc -c < "$1")" -le 25 ] || return 1
+    LC_ALL=C tr -c '0123456789.\r\n' '?' < "$1" | LC_ALL=C awk -F '[.]' '
+        function valid(part) { return part ~ /^(0|[1-9][0-9]?[0-9]?)$/ }
+        { sub(/\r$/, "") }
+        NR == 1 && NF == 3 && $0 != "0.0.0" &&
+            valid($1) && valid($2) && valid($3) { version = $0 }
+        NR == 2 && $0 ~ /^[0-9]+$/ && length($0) <= 10 &&
+            $0 + 0 <= 2147483647 { build = $0 }
+        END {
+            if (!length(version) || NR > 2 || (NR == 2 && !length(build)))
+                exit 1
+            printf "%s|%.0f\n", version, build + 0
+        }'
 }
 
 ##---------------------------------------##
@@ -3362,6 +3369,27 @@ _CurlFileDownload_()
    if [ "$curlRetCode" -eq 0 ] && \
       [ -z "$httpStatusSTR" ] && [ -s "$tempFilePathDL" ]
    then
+       # Check both version downloads before replacing even the cached copy.
+       if [ "$1" = "version.txt" ]
+       then
+           local verStr  versionError=""
+           if ! verStr="$(_GetDLScriptVersion_ "$tempFilePathDL")"
+           then
+               versionError="Invalid $SCRIPT_NAME version.txt."
+           elif [ "$INSTALLED_SCRIPT_BRANCH" = "master" ] && \
+                [ "$SCRIPT_BRANCH" = "master" ] && \
+                ! [ "$(_ScriptVersionStrToNum_ "${verStr%|*}")" -ge \
+                    "$(_ScriptVersionStrToNum_ "$SCRIPT_VERSION")" ]
+           then
+               versionError="Refusing $SCRIPT_NAME downgrade to v${verStr%|*}."
+           fi
+           if [ -n "$versionError" ]
+           then
+               Say "${REDct}**ERROR**${NOct}: $versionError"
+               rm -f "$tempFilePathDL" "$curlErrLogFPath" "$curlTmpLogFPath"
+               return 1
+           fi
+       fi
        if [ -n "${4:-}" ] && ! _VerifyReleaseSignature_ "$tempFilePathDL" "$4"
        then
            Say "${REDct}**ERROR**${NOct}: Digital signature check for [$1] failed."
@@ -3489,14 +3517,14 @@ _DownloadScriptFiles_()
    then
        chmod 664 "$versionDestPath"
    else
-       retCode=1
        Say "${REDct}**ERROR**${NOct}: Unable to download latest version file for $SCRIPT_NAME."
+       return 1
    fi
 
    webAspURL="${SCRIPT_URL_REPO}/$SCRIPT_WEB_ASP_FILE"
    if [ "$SCRIPT_BRANCH" = "master" ]
    then
-       releaseVersion="$(head -n1 "$versionDestPath" 2>/dev/null)"
+       releaseVersion="$(head -n1 "$versionDestPath" 2>/dev/null | tr -d '\r')"
        if [ -z "$releaseVersion" ] || \
           { "$isUpdateAction" && [ -n "$DLRepoVersion" ] && [ "$DLRepoVersion" != "$releaseVersion" ] ; }
        then
