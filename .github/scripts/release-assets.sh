@@ -67,6 +67,7 @@ verify()
 {
     local expected="$1" signed="$2" file fingerprint html lines
     local p q c e last n stamp type first end key
+    local stampLine header identity
 
     work="$(mktemp -d)"
     trap 'rm -rf -- "$work"' EXIT
@@ -108,12 +109,28 @@ verify()
                 print p, q, c, e, NR
             }' "$signed/$file")" || fail "Missing or malformed signatures: $file"
         read -r p q c e last <<< "$lines"
-        [ "$p" -eq "$((n + 2 + html))" ] &&
+        # SIGMON 1.4.2+ adds a signed identity before the timestamp.
+        # Keep the original timestamp-only layout valid for old releases.
+        stampLine=$((n + 1))
+        if [ "$p" -eq "$((n + 3 + html))" ]; then
+            header="$(sed -n "${stampLine}p" "$signed/$file")"
+            identity="sigmon/1 project=MerlinAU file=$file"
+            identity+=" sig=ecdsa-p521-sha512 key=sha256:$P521"
+            identity+=" pq=ML-DSA-87 pqkey=sha256:$MLDSA87"
+            if [ "$html" -eq 1 ]; then
+                identity="<!-- Signature: $identity -->"
+            else
+                identity="#Signature: $identity"
+            fi
+            [ "$header" = "$identity" ] || fail "Unexpected SIGMON identity: $file"
+            stampLine=$((stampLine + 1))
+        fi
+        [ "$p" -eq "$((stampLine + 1 + html))" ] &&
         [ "$c" -eq "$((q + 1 + 2 * html))" ] &&
         [ "$last" -eq "$((e + html))" ] ||
             fail "Unexpected signature block layout: $file"
 
-        stamp="$(sed -n "$((n + 1))p" "$signed/$file")"
+        stamp="$(sed -n "${stampLine}p" "$signed/$file")"
         if [ "$html" -eq 1 ]
         then
             [[ "$stamp" =~ ^'<!-- Signed: '.+' -->'$ ]] &&
