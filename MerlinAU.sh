@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Dec-22
+# Last Modified: 2026-Dec-24
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -20,11 +20,11 @@
 set -u
 
 ## Set version for each Production Release ##
-readonly SCRIPT_VERSION=1.7.6
-readonly SCRIPT_VERSTAG="26122205"
+readonly SCRIPT_VERSION=1.7.7
+readonly SCRIPT_VERSTAG="26122403"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
-SCRIPT_BRANCH="master"
+SCRIPT_BRANCH="dev"
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-Jul-03] ##
@@ -3221,9 +3221,9 @@ _Get_GnutonWebUpdate_ScriptVersTag_()
     [ $? -ne 0 ] && echo 0
 }
 
-##------------------------------------------##
-## Added by ExtremeFiretop [2026-Dec-22]    ##
-##------------------------------------------##
+##---------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-24]    ##
+##---------------------------------------------##
 # Verify SIGMON release signatures using native OpenSSL. #
 _VerifyReleaseSignature_()
 (
@@ -3236,6 +3236,7 @@ _VerifyReleaseSignature_()
     local sigFile="$1"  html=0  sigDir  sigLines  pqStart  pqEnd
     local ecStart  ecEnd  sigLast  opensslVers  pqRequired  sigType
 
+    local sigLabel="${SCRIPT_NAME}.$2"
     case "$2" in
         sh) ;;
         asp) html=1 ;;
@@ -3319,9 +3320,9 @@ _VerifyReleaseSignature_()
         head -n "$((pqStart - 1 - html))" "$sigFile" > "$sigDir/body" || exit 1
         openssl pkeyutl -verify -pubin -inkey "$sigDir/pq.pem" -rawin \
             -in "$sigDir/body" -sigfile "$sigDir/pq.sig" >/dev/null 2>&1 || exit 1
-        Say "ECDSA P-521 and ML-DSA-87 signature checks passed successfully."
+        Say "$sigLabel passed both ECDSA P-521 and ML-DSA-87 signature checks."
     else
-        Say "ECDSA P-521 signature check passed successfully."
+        Say "$sigLabel passed the ECDSA P-521 signature check."
         Say "ML-DSA-87 signature verification is not supported by this F/W version."
     fi
     exit 0

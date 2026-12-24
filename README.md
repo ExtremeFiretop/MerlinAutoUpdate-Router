@@ -1,6 +1,6 @@
 # MerlinAU - AsusWRT-Merlin Firmware Auto Updater
 
-## v1.7.6
+## v1.7.7
 ## 2026-Dec-22
 
 ## WebUI:
