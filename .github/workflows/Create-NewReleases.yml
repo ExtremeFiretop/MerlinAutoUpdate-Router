@@ -86,7 +86,7 @@ jobs:
           git push --atomic origin HEAD:refs/heads/main "refs/tags/$NEXT_TAG"
 
       - name: Create Release with Automated Release Notes
-        uses: softprops/action-gh-release@v3.0.6
+        uses: softprops/action-gh-release@v3.1.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.nextver.outputs.tag }}
