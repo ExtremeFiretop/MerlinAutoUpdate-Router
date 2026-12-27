@@ -163,7 +163,7 @@ See:
 - Functions to check and manage available memory for firmware update operations.
 - Compatible with ROG and non-ROG routers; select ROG or Pure Build for ROG routers.
 - Backup the new firmware version to the USB drive. (If USB is selected for storage)
-- Email notifications if you configured email options in AMTM. (With format selection in the advanced options)
+- [Email notifications](#email-notifications) via native SMTP or existing amtm settings.
 - Automatic backup with BACKUPMON if installed.
 - Allow or Block Alpha/Beta upgrades to Production versions of the same cycle.
   (388.6.alpha1 or 388.6.beta1 --> 388.6.0)
@@ -182,7 +182,8 @@ See:
 > MerlinAU remains independently maintained and can be installed directly from GitHub without amtm.
 >
 > Existing MerlinAU installations do not require reinstallation.
-> Users relying on email notifications should retain their existing amtm email configuration.
+> If you use amtm for email, keep its settings until you have saved and tested
+> a [MerlinAU email profile](#email-notifications).
 
 ### Prerequisites
 
@@ -227,6 +228,35 @@ The script can be run using the below options:
   0 0 * * 0 sh /jffs/scripts/MerlinAU.sh run_now
 
 - (Cron calculator here: https://crontab.guru/)
+
+### Email notifications
+
+1. Connect via SSH and run `merlinau` or `sh /jffs/scripts/MerlinAU.sh`.
+   Select `ad` (Advanced Options), then `es` (Configure Email Settings).
+2. Select `1` to create or edit a MerlinAU profile. Enter your provider's SMTP
+   hostname, protocol, port and username. Use `smtp` for STARTTLS (usually
+   port 587) or `smtps` for implicit TLS (usually port 465). Option `3` lists
+   common server settings.
+3. Enter the sender and recipient details, an optional router name and the
+   account or app password. Confirm the settings to save the profile.
+4. Select `2` to send a test email. This works even with notifications disabled.
+5. Press `e` to return to Advanced Options. If notifications are disabled,
+   select `em` to enable them. Return to `es` to set the format (`ef`) or
+   secondary address (`se`).
+
+After making changes over SSH, reload the WebUI. In **Configuration**,
+look beside the email checkbox for the source (`native`, `amtm` or `none`).
+**Ready** means MerlinAU loaded the settings. Use option `2` to confirm
+delivery. The WebUI lets you enable notifications, choose HTML or plain text
+and set a secondary address. Change the SMTP account over SSH.
+
+**Existing amtm users** can continue using their settings or select `4` in
+Email Settings to import a copy, including the password. Confirm the import
+and send a test email with `2`. MerlinAU keeps its own notification, format
+and CC preferences. A saved `native` profile takes priority. If it shows
+**Not ready**, use `1` to correct the settings. Option `5` removes only the
+MerlinAU profile and restores `amtm` if its settings are still valid.
+
 ## Contribution
 - Before contributing, please review the [Contributing Guidelines](CONTRIBUTING.md).
 - Please also review the [Code of Conduct](CODE_OF_CONDUCT.md).

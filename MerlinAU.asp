@@ -304,7 +304,7 @@ input[value="Uninstall"] {
 <script language="JavaScript" type="text/javascript">
 
 /**----------------------------**/
-/** Last Modified: 2026-Sep-25 **/
+/** Last Modified: 2026-Dec-27 **/
 /**----------------------------**/
 
 // Separate variables for shared and AJAX settings //
@@ -341,7 +341,8 @@ var externalCheckID = 0x00;
 var externalCheckOK = true;
 var externalCheckMsg = '';
 var defaultFWUpdateZIPdirPath = '/home/root';
-var isEMailConfigEnabledInAMTM = false;
+var emailConfigSource = '';
+var isEMailConfigReady = null;
 var scriptAutoUpdateCronSchedHR = 'TBD';
 var fwAutoUpdateCheckCronSchedHR = 'TBD';
 var isScriptUpdateAvailable = 'TBD';
@@ -1811,6 +1812,35 @@ function SetUpEmailNotificationFields()
     let emailFormat = document.getElementById('emailFormat');
     let secondaryEmail = document.getElementById('secondaryEmail');
     let emailNotificationsEnabled = document.getElementById('emailNotificationsEnabled');
+    let emailSourceText = document.getElementById('emailSourceText');
+    let profileReady = isEMailConfigReady;
+
+    // An older helper reports readiness without identifying the source. //
+    if (profileReady === null && typeof isEMailConfigEnabledInAMTM === 'boolean')
+    {
+        profileReady = isEMailConfigEnabledInAMTM;
+    }
+
+    // The profile can be ready even when notifications are disabled. //
+    if (emailSourceText && profileReady !== null)
+    {
+        emailSourceText.textContent = 'Source: ' + (emailConfigSource || 'unknown');
+
+        if (profileReady)
+        {
+            SetStatusForGUI('emailProfileStatus', 'READY');
+        }
+        else
+        {
+            SetStatusForGUI('emailProfileStatus', 'NOT_READY');
+        }
+    }
+
+    // A helper refresh after Save must not restore the old form values. //
+    if (isFormSubmitting)
+    {
+        return;
+    }
 
     if (emailFormat)
     { emailFormat.value = custom_settings.FW_New_Update_EMail_FormatType || 'HTML'; }
@@ -1828,7 +1858,7 @@ function SetUpEmailNotificationFields()
 
     if (emailNotificationsEnabled && emailFormat && secondaryEmail)
     {
-        if (isEMailConfigEnabledInAMTM &&
+        if (profileReady &&
             custom_settings.hasOwnProperty('FW_New_Update_EMail_Notification'))
         {
             emailNotificationsEnabled.disabled = false;
@@ -1856,7 +1886,10 @@ const loginPswdUnverifiedH = 'Status:<br>Password is <b>not</b> verified.</br>';
 const loginPswdInvalidHint = 'Status:<br>Login attempt FAILED.</br>Password is <b>INVALID</b>.';
 const loginPswdInvalidMsge = 'Login attempt FAILED. The password string is INVALID.\nPlease correct value and try again.';
 
-const emailNotifyHint = 'The Email Notifications option requires the AMTM email configuration settings to be enabled and set up.';
+const emailNotifyHint =
+    'Use <b>ad</b> then <b>es</b> in the MerlinAU SSH menu to configure ' +
+    'or test email. A native profile takes priority over existing amtm settings. ' +
+    'Ready means the settings loaded. Send a test email to confirm delivery.';
 
 const autoBackupsHint = 'The Automatic Backups option requires the BACKUPMON script to be installed on the router.';
 
@@ -2505,6 +2538,12 @@ function SetStatusForGUI (elementId, statusValue)
         {
             case 'ENABLED':
                 element.innerHTML = InvGRNct + "Enabled" + InvCLEAR;
+                break;
+            case 'READY':
+                element.innerHTML = InvGRNct + "Ready" + InvCLEAR;
+                break;
+            case 'NOT_READY':
+                element.innerHTML = InvREDct + "Not ready" + InvCLEAR;
                 break;
             case 'APPROVED':
                 element.innerHTML = InvGRNct + "Approved" + InvCLEAR;
@@ -3708,13 +3747,19 @@ function initializeCollapsibleSections()
          onclick="ShowHintMsg(this);">Enable F/W Update Email Notifications</a>
       </label>
    </td>
-   <td><input type="checkbox" id="emailNotificationsEnabled" name="emailNotificationsEnabled"
-       onclick="ToggleEmailDependents(this.checked);"/></td>
+   <td>
+      <input type="checkbox" id="emailNotificationsEnabled" name="emailNotificationsEnabled"
+             disabled="disabled" onclick="ToggleEmailDependents(this.checked);" />
+      <span style="vertical-align:bottom; margin-left:15px; font-size:12px; font-weight:bolder;">
+         <span id="emailSourceText">Checking email settings...</span>
+         <span id="emailProfileStatus"></span>
+      </span>
+   </td>
 </tr>
 <tr>
    <td style="text-align: left;"><label for="emailFormat">Email Notification Format</label></td>
    <td>
-      <select id="emailFormat" name="emailFormat" style="width: 21%;">
+      <select id="emailFormat" name="emailFormat" style="width: 21%;" disabled="disabled">
          <option value="HTML">HTML</option>
          <option value="PlainText">Plain Text</option>
       </select>
@@ -3722,7 +3767,8 @@ function initializeCollapsibleSections()
 </tr>
 <tr>
    <td style="text-align: left;"><label for="secondaryEmail">Secondary Email for Notifications</label></td>
-   <td><input type="email" id="secondaryEmail" name="secondaryEmail" style="width: 275px;" /></td>
+   <td><input type="email" id="secondaryEmail" name="secondaryEmail"
+              style="width: 275px;" disabled="disabled" /></td>
 </tr>
 </table>
 <div style="text-align: center; margin-top: 10px;">
