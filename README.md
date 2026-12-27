@@ -201,7 +201,19 @@ curl -fL --retry 3 "https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router/re
 ```
 
 The MerlinAU menu will open once installation is complete.
-To access MerlinAU again at any time, connect via SSH and run:
+
+On **v1.7.7 or later**, reconnect via SSH and use this shortcut to reopen the menu.
+
+```sh
+merlinau
+```
+
+> [!NOTE]
+> The `merlinau` shortcut takes effect in a new SSH session.
+> You do not need to reboot the router.
+
+You can also run the script directly in any SSH session. This works on
+earlier versions and when the shortcut is unavailable.
 
 ```sh
 /jffs/scripts/MerlinAU.sh
@@ -215,9 +227,10 @@ The counters represent **download events, not unique users or routers**. Reinsta
 
 The script can be run using the below options:
 
-- To update the firmware: (Run from Root of SSH location)
-  ```bash
-  /./jffs/scripts/MerlinAU.sh
+- On v1.7.7 or later, open the MerlinAU menu to update the firmware.
+  ```sh
+  merlinau
+  ```
 
 - Check desired cru (cron) schedule has been created:
   ```bash
@@ -239,10 +252,6 @@ The script can be run using the below options:
    common server settings.
 3. Enter the sender and recipient details, an optional router name and the
    account or app password. Confirm the settings to save the profile.
-4. Select `2` to send a test email. This works even with notifications disabled.
-5. Press `e` to return to Advanced Options. If notifications are disabled,
-   select `em` to enable them. Return to `es` to set the format (`ef`) or
-   secondary address (`se`).
 
 After making changes over SSH, reload the WebUI. In **Configuration**,
 look beside the email checkbox for the source (`native`, `amtm` or `none`).
