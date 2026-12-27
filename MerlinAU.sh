@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Dec-22
+# Last Modified: 2026-Dec-27
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -20,11 +20,11 @@
 set -u
 
 ## Set version for each Production Release ##
-readonly SCRIPT_VERSION=1.7.6
-readonly SCRIPT_VERSTAG="26122205"
+readonly SCRIPT_VERSION=1.7.7
+readonly SCRIPT_VERSTAG="26122718"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
-SCRIPT_BRANCH="master"
+SCRIPT_BRANCH="dev"
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-Jul-03] ##
@@ -207,6 +207,7 @@ if [ "$SCRIPT_BRANCH" = "master" ]
 then readonly branchxStr_TAG="[Branch: $SCRIPT_BRANCH]"
 else readonly branchxStr_TAG="[Branch: development]"
 fi
+readonly INSTALLED_SCRIPT_BRANCH="$SCRIPT_BRANCH"
 readonly versionDev_TAG="${SCRIPT_VERSION}_${SCRIPT_VERSTAG}"
 
 ##----------------------------------------##
@@ -278,8 +279,8 @@ fi
 ## Modified by ExtremeFiretop [2024-Dec-21] ##
 ##------------------------------------------##
 #-------------------------------------------------------#
-# We'll use the built-in AMTM email configuration file
-# to send email notifications *IF* enabled by the user.
+# Notification preferences belong to MerlinAU.
+# Existing AMTM profiles are read in place.
 #-------------------------------------------------------#
 readonly FW_UpdateEMailFormatTypeDefault=HTML
 readonly FW_UpdateEMailNotificationDefault=DISABLED
@@ -398,6 +399,7 @@ fi
 
 readonly mainMenuReturnPromptStr="Press <Enter> to return to the Main Menu..."
 readonly advnMenuReturnPromptStr="Press <Enter> to return to the Advanced Options Menu..."
+readonly emailMenuReturnPromptStr="Press <Enter> to return to Email Settings..."
 readonly logsMenuReturnPromptStr="Press <Enter> to return to the Log Options Menu..."
 theMenuReturnPromptMsg="$mainMenuReturnPromptStr"
 readonly SEPstr="----------------------------------------------------------"
@@ -1823,11 +1825,27 @@ _InitCustomUserSettings_()
    FW_UpdatePostponementDays="$(Get_Custom_Setting FW_New_Update_Postponement_Days)"
    FW_UpdateExpectedRunDate="$(Get_Custom_Setting FW_New_Update_Expected_Run_Date)"
 
+   # Load the notification preferences shared by both email sources #
+   _LoadEMailPreferences_
+
+   _SetUp_FW_UpdateZIP_DirectoryPaths_
+   _SetUp_FW_UpdateLOG_DirectoryPaths_
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-27] ##
+##---------------------------------------##
+_LoadEMailPreferences_()
+{
    # F/W Update Email Notifications #
    sendEMailFormaType="$(Get_Custom_Setting FW_New_Update_EMail_FormatType)"
    sendEMailNotificationsFlag="$(Get_Custom_Setting FW_New_Update_EMail_Notification)"
+
+   # Secondary Email Address #
    sendEMail_CC_Name="$(Get_Custom_Setting FW_New_Update_EMail_CC_Name)"
    sendEMail_CC_Address="$(Get_Custom_Setting FW_New_Update_EMail_CC_Address)"
+
+   # Use plain text unless the saved format is HTML #
    if [ "$sendEMailFormaType" = "HTML" ]
    then
        isEMailFormatHTML=true
@@ -1835,9 +1853,15 @@ _InitCustomUserSettings_()
        isEMailFormatHTML=false
        sendEMailFormaType="Plain Text"
    fi
+}
 
-   _SetUp_FW_UpdateZIP_DirectoryPaths_
-   _SetUp_FW_UpdateLOG_DirectoryPaths_
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_EncodeCredentials_()
+{
+   # Use the same username and password format as the router login #
+   printf '%s:%s' "$1" "$2" | openssl base64 -A
 }
 
 ##----------------------------------------##
@@ -1854,6 +1878,48 @@ Get_Custom_Setting()
     if [ -s "$CONFIG_FILE" ]
     then
         case "$setting_type" in
+            email_smtp_profile)
+                # Read all SMTP fields from the same copy of the settings file #
+                awk '
+                /^(email_smtp_|email_credentials_base64)/ {
+                    key = $1
+
+                    # Reject duplicate keys and missing field separators #
+                    if (key in value || !sub(/^[^ ]+ +/, "")) {
+                        exit 1
+                    }
+
+                    if (key !~ /^email_smtp_(host|port|protocol|router|from|to)$/ &&
+                        key !~ /^email_smtp_(from|to)_name$/ &&
+                        key != "email_credentials_base64") {
+                        exit 1
+                    }
+
+                    # Sender and recipient names must be enclosed in quotes #
+                    if (key ~ /_name$/ && !(sub(/^"/, "") && sub(/"$/, ""))) {
+                        exit 1
+                    }
+
+                    value[key] = $0
+                    found++
+                }
+
+                END {
+                    # Keep the field order expected by _ReadNativeEMailConfig_ #
+                    if (found) {
+                        print value["email_smtp_host"],
+                              value["email_smtp_port"],
+                              value["email_smtp_protocol"],
+                              value["email_smtp_from"],
+                              value["email_smtp_from_name"],
+                              value["email_smtp_to"],
+                              value["email_smtp_to_name"],
+                              value["email_smtp_router"],
+                              value["email_credentials_base64"]
+                    }
+                }' OFS='\n' "$CONFIG_FILE"
+                return $?
+                ;;
             "ROGBuild" | "TUFBuild" | \
             "credentials_base64" | \
             "CheckChangeLog" | \
@@ -1919,6 +1985,44 @@ Update_Custom_Settings()
     [ ! -d "$SETTINGS_DIR" ] && mkdir -m 755 -p "$SETTINGS_DIR"
 
     case "$setting_type" in
+        email_smtp_profile)
+            local stageDir="${CONFIG_FILE}.smtp.$$"
+            local result=1
+
+            # Lock the settings file while replacing the entire SMTP profile #
+            if ! _AcquireLock_ cliFileLock
+            then
+                return 1
+            fi
+
+            # Keep the temporary copy on the same filesystem for the final rename #
+            if [ -s "$CONFIG_FILE" ] && mkdir -m 700 "$stageDir"
+            then
+                local stagedFile="$stageDir/settings"
+
+                # Preserve file permissions and remove the previous SMTP fields #
+                if cp -p "$CONFIG_FILE" "$stagedFile" && \
+                   sed '/^email_smtp_/d; /^email_credentials_base64/d' \
+                       "$CONFIG_FILE" > "$stagedFile"
+                then
+                    # Skip the new fields when removing the profile #
+                    if [ "$setting_value" = remove ] || \
+                       printf '%s\n' "$setting_value" >> "$stagedFile"
+                    then
+                        if mv -f "$stagedFile" "$CONFIG_FILE"
+                        then
+                            result=0
+                        fi
+                    fi
+                fi
+
+                # Clean up only the directory created by this invocation #
+                rm -rf "$stageDir"
+            fi
+
+            _ReleaseLock_ cliFileLock
+            return "$result"
+            ;;
         "ROGBuild" | "TUFBuild" | \
         "credentials_base64" | \
         "CheckChangeLog" | \
@@ -2140,7 +2244,10 @@ _InitHelperJSFile_()
    } > "$HELPER_JSFILE"
 
    _WebUI_FW_UpdateZIPDirPathDefault_
-   _WebUI_SetEmailConfigFileFromAMTM_
+
+   # Publish email availability for the current profile. #
+   _RefreshEMailConfig_
+
    _WebUI_AutoScriptUpdateCronSchedule_
    _WebUI_AutoFWUpdateCheckCronSchedule_
 }
@@ -2200,7 +2307,10 @@ _UpdateHelperJSFile_()
    } > "$HELPER_JSFILE"
 
    _WebUI_FW_UpdateZIPDirPathDefault_
-   _WebUI_SetEmailConfigFileFromAMTM_
+
+   # Publish email availability for the current profile. #
+   _RefreshEMailConfig_
+
    _WebUI_AutoScriptUpdateCronSchedule_
    _WebUI_AutoFWUpdateCheckCronSchedule_
 }
@@ -2504,7 +2614,8 @@ readonly hookScriptTagStr="#Added by $ScriptFNameTag#"
 ##----------------------------------------##
 # F/W Update Email Notifications #
 isEMailFormatHTML=true
-isEMailConfigEnabledInAMTM=false
+isEMailConfigReady=false
+emailConfigSource=""
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2025-Apr-07] ##
@@ -2808,6 +2919,104 @@ _Unmount_WebUI_()
    return 0
 }
 
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_ManageSSHAlias_()
+{
+   local profileFile="/jffs/configs/profile.add"
+   local aliasLine="alias merlinau=\"sh $2\" # MerlinAU"
+   local prefix=""
+
+   # Leave symbolic links and special files untouched #
+   if [ -L "$profileFile" ]
+   then
+       return 0
+   fi
+
+   if [ -e "$profileFile" ]
+   then
+       if [ ! -f "$profileFile" ]
+       then
+           return 0
+       fi
+
+       if [ ! -r "$profileFile" ] || [ ! -w "$profileFile" ]
+       then
+           return 1
+       fi
+   fi
+
+   case "$1" in
+       create)
+           # Register the shortcut for future SSH logins #
+           if [ ! -f "$2" ]
+           then
+               return 0
+           fi
+
+           # Keep an existing merlinau executable on PATH #
+           if which merlinau >/dev/null 2>&1
+           then
+               return 0
+           fi
+
+           if [ -s "$profileFile" ]
+           then
+               # Check for existing aliases and functions without sourcing the file #
+               if grep -Eq -e "^[[:space:]]*alias.*[[:space:]'\"]merlinau['\"]?=" \
+                   -e '^[[:space:]]*merlinau[[:space:]]*[(]' \
+                   -e '^[[:space:]]*function[[:space:]]+merlinau([ (]|$)' \
+                   "$profileFile"
+               then
+                   return 0
+               elif [ "$?" -ne 1 ]
+               then
+                   # Only a successful search with no matches permits an append #
+                   return 1
+               fi
+
+               # Start the alias on a new line if the last line has no newline #
+               if ! [ "$(tail -n1 "$profileFile" | wc -l)" -eq 1 ]
+               then
+                   prefix='\n'
+               fi
+           fi
+
+           if ! mkdir -p "${profileFile%/*}"
+           then
+               return 1
+           fi
+
+           printf '%b%s\n' "$prefix" "$aliasLine" >> "$profileFile"
+           ;;
+
+       delete)
+           # Remove only the exact alias installed by MerlinAU #
+           if [ ! -f "$profileFile" ] || ! grep -Fqx "$aliasLine" "$profileFile"
+           then
+               return 0
+           fi
+
+           sed -i "/^$(_EscapeChars_ "$aliasLine")\$/d" "$profileFile"
+           ;;
+   esac
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-27] ##
+##---------------------------------------##
+_EnsureHookNewline_()
+{
+   local hookScriptFile="$1"
+
+   # Keep the previous command intact when MerlinAU removes its hook. #
+   if [ -s "$hookScriptFile" ] && [ "$(tail -n1 "$hookScriptFile" | wc -l)" -eq 0 ]
+   then
+       echo >> "$hookScriptFile"
+   fi
+}
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2025-Jan-12] ##
 ##----------------------------------------##
@@ -2816,6 +3025,18 @@ _AutoStartupHook_()
    local theScriptNameTag="#${SCRIPT_NAME}#"
    local theHookScriptFile="${SCRIPTS_PATH}/services-start"
    local theScriptFilePath="${SCRIPTS_PATH}/${SCRIPT_NAME}.sh"
+
+   # Allow only one MerlinAU process to update the SSH profile at a time #
+   if _AcquireInitMutexFLock_
+   then
+       # Continue with the startup hook even if the optional alias fails #
+       if ! _ManageSSHAlias_ "$1" "$theScriptFilePath"
+       then
+           Say "Warning: Unable to update the merlinau SSH alias."
+       fi
+
+       _ReleaseInitMutexFLock_
+   fi
 
    case "$1" in
        create)
@@ -2830,6 +3051,8 @@ _AutoStartupHook_()
                fi
                if [ "$theLineCountEx" -eq 0 ]
                then
+                  _EnsureHookNewline_ "$theHookScriptFile" || return 1
+
                   {
                     echo '[ -x '"$theScriptFilePath"' ] && '"$theScriptFilePath"' startup "$@" & '"$theScriptNameTag"
                   } >> "$theHookScriptFile"
@@ -2878,6 +3101,8 @@ _AutoServiceEvent_()
                fi
                if [ "$theLineCountEx" -eq 0 ]
                then
+                  _EnsureHookNewline_ "$theHookScriptFile" || return 1
+
                   {
                     echo 'if echo "$2" | /bin/grep -q "'"$SCRIPT_NAME"'" ; then { '"$theScriptFilePath"' service_event "$@" & }; fi '"$theScriptNameTag"
                   } >> "$theHookScriptFile"
@@ -3038,11 +3263,30 @@ _WebUI_AutoScriptUpdateCronSchedule_()
 ##-------------------------------------##
 ## Added by Martinski W. [2025-Jan-27] ##
 ##-------------------------------------##
-_WebUI_SetEmailConfigFileFromAMTM_()
+_RefreshEMailConfig_()
 {
-   ! "$mountWebGUI_OK" && return 0
-   _CheckEMailConfigFileFromAMTM_ 0
-   _WriteVarDefToHelperJSFile_ "isEMailConfigEnabledInAMTM" "$isEMailConfigEnabledInAMTM" true
+   # The SSH menus need the current profile even when the WebUI is unmounted. #
+   _LoadEMailConfig_ 0
+
+   if ! "$mountWebGUI_OK"
+   then
+       return 0
+   fi
+
+   # A saved native profile takes precedence even when it needs repair. #
+   local profileSource="${emailConfigSource:-none}"
+   if "$hasNativeEMail"
+   then
+       profileSource=native
+   fi
+
+   # Report the profile separately from the notification preference. #
+   _WriteVarDefToHelperJSFile_ "emailConfigSource" "$profileSource"
+   _WriteVarDefToHelperJSFile_ "isEMailConfigReady" "$isEMailConfigReady" true
+
+   # Older WebUI pages still read the original readiness flag. #
+   _WriteVarDefToHelperJSFile_ "isEMailConfigEnabledInAMTM" \
+       "$isEMailConfigReady" true
 }
 
 ##----------------------------------------##
@@ -3127,6 +3371,14 @@ _UpdateConfigFromWebUISettings_()
            keySettingName="$(echo "$line" | cut -f1 -d'=')"
            keySettingValue="$(echo "$line" | cut -f2- -d'=')"
 
+           # The CLI saves the entire SMTP profile in a single update. #
+           # Skip individual profile fields when merging WebUI settings. #
+           case "$keySettingName" in
+               email_smtp_*|email_credentials_base64)
+                   continue
+                   ;;
+           esac
+
            if [ "$keySettingName" = "FW_New_Update_ZIP_Directory_Path" ]
            then
                if _Validate_FW_UpdateZIP_DirectoryPath_ "$keySettingValue" true
@@ -3200,14 +3452,20 @@ _GetDLScriptVersion_()
     if [ $# -eq 0 ] || [ -z "$1" ] || [ ! -s "$1" ]
     then echo ; return 1 ; fi
 
-    local DLversBuildNum=0
-    if [ "$(wc -l < "$1")" -eq 2 ]
-    then
-        DLversBuildNum="$(tail -n1 "$1")"
-        [ -z "$DLversBuildNum" ] && DLversBuildNum=0
-    fi
-    echo "$(head -n1 "$1")|$DLversBuildNum"
-    return 0
+    # Validate the entire file before returning any text to the WebUI.
+    [ "$(wc -c < "$1")" -le 25 ] || return 1
+    LC_ALL=C tr -c '0123456789.\r\n' '?' < "$1" | LC_ALL=C awk -F '[.]' '
+        function valid(part) { return part ~ /^(0|[1-9][0-9]?[0-9]?)$/ }
+        { sub(/\r$/, "") }
+        NR == 1 && NF == 3 && $0 != "0.0.0" &&
+            valid($1) && valid($2) && valid($3) { version = $0 }
+        NR == 2 && $0 ~ /^[0-9]+$/ && length($0) <= 10 &&
+            $0 + 0 <= 2147483647 { build = $0 }
+        END {
+            if (!length(version) || NR > 2 || (NR == 2 && !length(build)))
+                exit 1
+            printf "%s|%.0f\n", version, build + 0
+        }'
 }
 
 ##---------------------------------------##
@@ -3221,9 +3479,9 @@ _Get_GnutonWebUpdate_ScriptVersTag_()
     [ $? -ne 0 ] && echo 0
 }
 
-##------------------------------------------##
-## Added by ExtremeFiretop [2026-Dec-22]    ##
-##------------------------------------------##
+##---------------------------------------------##
+## Modified by ExtremeFiretop [2026-Dec-24]    ##
+##---------------------------------------------##
 # Verify SIGMON release signatures using native OpenSSL. #
 _VerifyReleaseSignature_()
 (
@@ -3236,6 +3494,7 @@ _VerifyReleaseSignature_()
     local sigFile="$1"  html=0  sigDir  sigLines  pqStart  pqEnd
     local ecStart  ecEnd  sigLast  opensslVers  pqRequired  sigType
 
+    local sigLabel="${SCRIPT_NAME}.$2"
     case "$2" in
         sh) ;;
         asp) html=1 ;;
@@ -3319,9 +3578,9 @@ _VerifyReleaseSignature_()
         head -n "$((pqStart - 1 - html))" "$sigFile" > "$sigDir/body" || exit 1
         openssl pkeyutl -verify -pubin -inkey "$sigDir/pq.pem" -rawin \
             -in "$sigDir/body" -sigfile "$sigDir/pq.sig" >/dev/null 2>&1 || exit 1
-        Say "ECDSA P-521 and ML-DSA-87 signature checks passed successfully."
+        Say "$sigLabel passed both ECDSA P-521 and ML-DSA-87 signature checks."
     else
-        Say "ECDSA P-521 signature check passed successfully."
+        Say "$sigLabel passed the ECDSA P-521 signature check."
         Say "ML-DSA-87 signature verification is not supported by this F/W version."
     fi
     exit 0
@@ -3361,6 +3620,27 @@ _CurlFileDownload_()
    if [ "$curlRetCode" -eq 0 ] && \
       [ -z "$httpStatusSTR" ] && [ -s "$tempFilePathDL" ]
    then
+       # Check both version downloads before replacing even the cached copy.
+       if [ "$1" = "version.txt" ]
+       then
+           local verStr  versionError=""
+           if ! verStr="$(_GetDLScriptVersion_ "$tempFilePathDL")"
+           then
+               versionError="Invalid $SCRIPT_NAME version.txt."
+           elif [ "$INSTALLED_SCRIPT_BRANCH" = "master" ] && \
+                [ "$SCRIPT_BRANCH" = "master" ] && \
+                ! [ "$(_ScriptVersionStrToNum_ "${verStr%|*}")" -ge \
+                    "$(_ScriptVersionStrToNum_ "$SCRIPT_VERSION")" ]
+           then
+               versionError="Refusing $SCRIPT_NAME downgrade to v${verStr%|*}."
+           fi
+           if [ -n "$versionError" ]
+           then
+               Say "${REDct}**ERROR**${NOct}: $versionError"
+               rm -f "$tempFilePathDL" "$curlErrLogFPath" "$curlTmpLogFPath"
+               return 1
+           fi
+       fi
        if [ -n "${4:-}" ] && ! _VerifyReleaseSignature_ "$tempFilePathDL" "$4"
        then
            Say "${REDct}**ERROR**${NOct}: Digital signature check for [$1] failed."
@@ -3488,14 +3768,14 @@ _DownloadScriptFiles_()
    then
        chmod 664 "$versionDestPath"
    else
-       retCode=1
        Say "${REDct}**ERROR**${NOct}: Unable to download latest version file for $SCRIPT_NAME."
+       return 1
    fi
 
    webAspURL="${SCRIPT_URL_REPO}/$SCRIPT_WEB_ASP_FILE"
    if [ "$SCRIPT_BRANCH" = "master" ]
    then
-       releaseVersion="$(head -n1 "$versionDestPath" 2>/dev/null)"
+       releaseVersion="$(head -n1 "$versionDestPath" 2>/dev/null | tr -d '\r')"
        if [ -z "$releaseVersion" ] || \
           { "$isUpdateAction" && [ -n "$DLRepoVersion" ] && [ "$DLRepoVersion" != "$releaseVersion" ] ; }
        then
@@ -4113,17 +4393,13 @@ _GetLatestFWUpdateVersionFromRouter_()
 _Check_PostReboot_FWUpdate_Setup_()
 {
    local fwInstalledVersion  savedInstalledVersion  savedNewUpdateVersion
+   local emailHookPresent=false
 
    if [ ! -s "$saveEMailInfoMsg" ]
    then return 1
    fi
 
-   if [ "$sendEMailNotificationsFlag" = "ENABLED" ] && \
-      _CheckEMailConfigFileFromAMTM_ 0 && \
-      grep -qE "$POST_UPDATE_EMAIL_SCRIPT_JOB" "$hookScriptFPath"
-   then return 0  #Email is ENABLED#
-   fi
-
+   # Record the firmware result even if email is temporarily unavailable. #
    fwInstalledVersion="$(_GetCurrentFWInstalledLongVersion_)"
    #-----------------------------------------------------------#
    # Remove "_rog" or "_tuf" or -gHASHVALUES suffix to avoid 
@@ -4141,11 +4417,32 @@ _Check_PostReboot_FWUpdate_Setup_()
        Update_Custom_Settings FW_New_Update_Notification_Vers TBD
        Update_Custom_Settings FW_New_Update_Expected_Run_Date TBD
    fi
-   rm -f "$saveEMailInfoMsg"
 
    if [ "$(Get_Custom_Setting CheckChangeLog)" = "ENABLED" ]
    then
       Update_Custom_Settings "FW_New_Update_Changelog_Approval" "TBD"
+   fi
+
+   if [ -f "$hookScriptFPath" ] && \
+      grep -qE "$POST_UPDATE_EMAIL_SCRIPT_JOB" "$hookScriptFPath"
+   then
+       emailHookPresent=true
+   fi
+
+   # Keep a complete notification until delivery succeeds. #
+   if [ "$sendEMailNotificationsFlag" != "ENABLED" ] || \
+      [ -z "$savedInstalledVersion" ] || [ -z "$savedNewUpdateVersion" ]
+   then
+       rm -f "$saveEMailInfoMsg"
+       if "$emailHookPresent"
+       then
+           _DelPostUpdateEmailNotifyScriptHook_
+       fi
+   elif ! "$emailHookPresent"
+   then
+       # services-start may have already passed the missing job this boot. #
+       _AddPostUpdateEmailNotifyScriptHook_
+       sh "$ScriptFilePath" postUpdateEmail &
    fi
 }
 
@@ -4173,11 +4470,13 @@ _Do_PostReboot_FWUpdate_Setup_()
       echo "FW_NewUpdateVersion=$fwNewUpdateVersion"
    } > "$saveEMailInfoMsg"
 
-   if [ "$sendEMailNotificationsFlag" != "ENABLED" ] || \
-      ! _CheckEMailConfigFileFromAMTM_ 0
-   then return 1  #Email is DISABLED#
+   # The sender loads the email profile after the router starts. #
+   if [ "$sendEMailNotificationsFlag" != "ENABLED" ]
+   then
+       return 1
    fi
-    _AddPostUpdateEmailNotifyScriptHook_
+
+   _AddPostUpdateEmailNotifyScriptHook_
 }
 
 ##----------------------------------------##
@@ -4435,6 +4734,12 @@ EOF
    [ -n "$CC_ADDRESS_OK" ] && \
    printf "Cc: \"$CC_NAME\" <$CC_ADDRESS>\n" >> "$tempEMailContent"
 
+   # Prefix the subject when a native profile has a custom router name. #
+   if [ "$emailConfigSource" = native ] && [ "$FRIENDLY_ROUTER_NAME" != "$MODEL_ID" ]
+   then
+       subjectStr="[$FRIENDLY_ROUTER_NAME] $subjectStr"
+   fi
+
    ## Header-1b ##
    cat <<EOF >> "$tempEMailContent"
 Subject: $subjectStr
@@ -4498,64 +4803,327 @@ EOF
 ##----------------------------------------##
 ## Modified by Martinski W. [2025-Jan-10] ##
 ##----------------------------------------##
-_CheckEMailConfigFileFromAMTM_()
+_ReadAMTMEMailConfig_()
 {
-   local doLogMsgs
+   local profileFile  profileFields  shellFlags="$-"
 
-   if [ $# -gt 0 ] && [ "$1" -eq 1 ]
-   then doLogMsgs=true
-   else doLogMsgs=false
+   # Require both amtm files to be readable and nonempty for an import. #
+   if [ "${1:-}" = import ]
+   then
+       for profileFile in "$amtmMailConfFile" "$amtmMailPswdFile"
+       do
+           if [ ! -f "$profileFile" ] || [ ! -r "$profileFile" ] || \
+              [ ! -s "$profileFile" ]
+           then
+               return 1
+           fi
+       done
    fi
 
-   isEMailConfigEnabledInAMTM=false
+   ## Read the amtm settings in a subshell to isolate errors under set -u. ##
+   if ! profileFields="$(
+       PASSWORD=""
 
-   if [ ! -f "$amtmMailConfFile" ] || [ ! -f "$amtmMailPswdFile" ]
+       # Only an import requires a successful exit status from the file. #
+       if ! . "$amtmMailConfFile" >/dev/null && [ "${1:-}" = import ]
+       then
+           exit 1
+       fi
+
+       if [ -z "$TO_NAME" ] || [ -z "$USERNAME" ] || \
+          [ -z "$FROM_ADDRESS" ] || [ -z "$TO_ADDRESS" ] || \
+          [ -z "$SMTP" ] || [ -z "$PORT" ] || [ -z "$PROTOCOL" ] || \
+          [ -z "$emailPwEnc" ] || [ "$PASSWORD" = "PUT YOUR PASSWORD HERE" ]
+       then
+           exit 1
+       fi
+
+       printf '%s\034' "$FROM_NAME" "$TO_NAME" "$FROM_ADDRESS" "$TO_ADDRESS" \
+           "$USERNAME" "$SMTP" "$PORT" "$PROTOCOL" "$CC_NAME" "$CC_ADDRESS" \
+           "$FRIENDLY_ROUTER_NAME" "$SSL_FLAG" "$emailPwEnc"
+   )" 2>/dev/null
    then
-       "$doLogMsgs" && \
-       Say "${REDct}**ERROR**${NOct}: Unable to send email notification [No config file]."
        return 1
    fi
 
-   FROM_NAME=""  TO_NAME=""  FROM_ADDRESS=""  TO_ADDRESS=""
-   USERNAME=""  SMTP=""  PORT=""  PROTOCOL=""
-   PASSWORD=""  emailPwEnc=""
-
-   # Custom Options ##
-   CC_NAME=""  CC_ADDRESS=""
-
-   . "$amtmMailConfFile"
-
-   if [ -z "$TO_NAME" ] || [ -z "$USERNAME" ] || \
-      [ -z "$FROM_ADDRESS" ] || [ -z "$TO_ADDRESS" ] || \
-      [ -z "$SMTP" ] || [ -z "$PORT" ] || [ -z "$PROTOCOL" ] || \
-      [ -z "$emailPwEnc" ] || [ "$PASSWORD" = "PUT YOUR PASSWORD HERE" ]
+   # The native settings file stores each field on a single line. #
+   if [ "${1:-}" = import ]
    then
-       "$doLogMsgs" && \
-       Say "${REDct}**ERROR**${NOct}: Unable to send email notification [Empty variables]."
+       case "$profileFields" in
+           *'
+'*) return 1 ;;
+       esac
+   fi
+
+   ## Split on the field separator only, preserving spaces and newlines. ##
+   local IFS="$(printf '\034')"
+
+   # Disable pathname expansion while splitting the fields. #
+   set -f
+   set -- $profileFields
+
+   # Restore the caller's pathname expansion setting. #
+   case "$shellFlags" in
+       *f*) ;;  # Pathname expansion was already disabled. #
+         *) set +f ;;
+   esac
+
+   if [ "$#" -ne 13 ]
+   then
        return 1
    fi
 
-   sendEMail_CC_Name="$(Get_Custom_Setting FW_New_Update_EMail_CC_Name)"
-   sendEMail_CC_Address="$(Get_Custom_Setting FW_New_Update_EMail_CC_Address)"
-   sendEMailNotificationsFlag="$(Get_Custom_Setting FW_New_Update_EMail_Notification)"
-   sendEMailFormaType="$(Get_Custom_Setting FW_New_Update_EMail_FormatType)"
-   if [ "$sendEMailFormaType" = "HTML" ]
+   FROM_NAME="$1"
+   TO_NAME="$2"
+   FROM_ADDRESS="$3"
+   TO_ADDRESS="$4"
+
+   USERNAME="$5"
+   SMTP="$6"
+   PORT="$7"
+   PROTOCOL="$8"
+
+   CC_NAME="$9"
+   CC_ADDRESS="${10}"
+   FRIENDLY_ROUTER_NAME="${11}"
+   SSL_FLAG="${12}"
+   emailPwEnc="${13}"
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_ValidEMailServer_()
+{
+   # Accept SMTP and SMTPS regardless of letter case. #
+   case "$PROTOCOL" in
+       [Ss][Mm][Tt][Pp]|[Ss][Mm][Tt][Pp][Ss]) ;;
+       *) return 1 ;;
+   esac
+
+   # Limit the port to 1-5 digits before checking its numeric range. #
+   case "$PORT" in
+       ''|*[!0-9]*|??????*) return 1 ;;
+   esac
+
+   [ -n "$SMTP" ] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ]
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_ValidNativeEMail_()
+{
+   local fieldValue
+
+   # The optional router name must start and end with a letter or digit. #
+   case "$FRIENDLY_ROUTER_NAME" in
+       ?|[-_]*|*[-_]|*[!a-zA-Z0-9_-]*) return 1 ;;
+   esac
+
+   if [ "${#FRIENDLY_ROUTER_NAME}" -gt 16 ]
    then
-       isEMailFormatHTML=true
+       return 1
+   fi
+
+   ## Check the SMTP server, protocol and port. ##
+   if ! _ValidEMailServer_
+   then
+       return 1
+   fi
+
+   case "$SMTP" in
+       ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9.-]*|*..*|*[-.]) return 1 ;;
+   esac
+
+   ## Check the sender and recipient addresses and display names. ##
+   for fieldValue in "$FROM_ADDRESS" "$TO_ADDRESS"
+   do
+       case "$fieldValue" in
+           *@*@*|*[!a-zA-Z0-9._%+@-]*) return 1 ;;
+           ?*@?*) ;;
+           *) return 1 ;;
+       esac
+   done
+
+   case "$FROM_NAME$TO_NAME" in
+       *[[:cntrl:]]*|*\"*|*\\*) return 1 ;;
+   esac
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_ReadNativeEMailConfig_()
+{
+   local decoded  canonical
+
+   ## Read the fields in the order returned by Get_Custom_Setting. ##
+   if ! {
+       IFS= read -r SMTP &&
+       IFS= read -r PORT &&
+       IFS= read -r PROTOCOL &&
+       IFS= read -r FROM_ADDRESS &&
+       IFS= read -r FROM_NAME &&
+       IFS= read -r TO_ADDRESS &&
+       IFS= read -r TO_NAME &&
+       IFS= read -r FRIENDLY_ROUTER_NAME &&
+       IFS= read -r emailCredsENC
+   } <<PROFILE
+$1
+PROFILE
+   then
+       return 1
+   fi
+
+   TO_NAME="${TO_NAME:-$TO_ADDRESS}"
+
+   if ! _ValidNativeEMail_
+   then
+       return 1
+   fi
+
+   # Reject malformed or partially decoded credentials. #
+   if ! decoded="$(printf '%s' "$emailCredsENC" | openssl base64 -d -A)" || \
+      ! canonical="$(_EncodeCredentials_ "${decoded%%:*}" "${decoded#*:}")" || \
+      [ "$canonical" != "$emailCredsENC" ]
+   then
+       return 1
+   fi
+
+   # A password may contain additional colons. #
+   case "$decoded" in
+       :*|*[[:cntrl:]]*) return 1 ;;
+       ?*:?*) USERNAME="${decoded%%:*}" ;;
+       *) return 1 ;;
+   esac
+
+   # Only the sender needs the password. Reuse its local variable for this send. #
+   if [ "${2:-}" = send ]
+   then
+       mailpswd="${decoded#*:}"
+   fi
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_LoadEMailConfig_()
+{
+   local profile  action="${2:-}"
+   local errorMessage="Email configuration missing or invalid."
+
+   ## Clear the previous profile before selecting an email source. ##
+   isEMailConfigReady=false
+   hasNativeEMail=false
+   emailConfigSource=""
+
+   FROM_NAME=""  FROM_ADDRESS=""
+   TO_NAME=""    TO_ADDRESS=""
+   CC_NAME=""    CC_ADDRESS=""
+   FRIENDLY_ROUTER_NAME=""
+
+   SMTP=""  PORT=""  PROTOCOL=""
+   USERNAME=""  SSL_FLAG=""
+   emailPwEnc=""  emailCredsENC=""
+
+   if [ "$action" = new ]
+   then
+       # Manual setup starts with a blank account, even when amtm is active. #
+       PROTOCOL=smtp
+       FROM_NAME="$ScriptFNameTag"
+       return 0
+   elif [ "$action" = import ]
+   then
+       # Older amtm profiles may omit the OpenSSL option. #
+       emailPwEnc=legacy
+       if _ReadAMTMEMailConfig_ import && _ValidEMailServer_
+       then
+           emailConfigSource=amtm
+       fi
+   elif ! profile="$(Get_Custom_Setting email_smtp_profile)"
+   then
+       # A damaged profile must never silently switch accounts. #
+       hasNativeEMail=true
+   elif [ -n "$profile" ]
+   then
+       hasNativeEMail=true
+       if _ReadNativeEMailConfig_ "$profile" "$action"
+       then
+           emailConfigSource=native
+       fi
+   elif [ ! -f "$amtmMailConfFile" ] || [ ! -f "$amtmMailPswdFile" ]
+   then
+       errorMessage="Unable to send email notification [No config file]."
+   elif _ReadAMTMEMailConfig_
+   then
+       emailConfigSource=amtm
    else
-       isEMailFormatHTML=false
-       sendEMailFormaType="Plain Text"
+       errorMessage="Unable to send email notification [Empty variables]."
    fi
 
+   if [ -z "$emailConfigSource" ]
+   then
+       if [ "${1:-}" = 1 ]
+       then
+           Say "${REDct}**ERROR**${NOct}: $errorMessage"
+       fi
+       return 1
+   fi
+
+   ## Apply MerlinAU notification and format preferences. ##
+   _LoadEMailPreferences_
+
+   # Fill missing CC fields only when both MerlinAU values are configured. #
    if [ -n "$sendEMail_CC_Name" ] && [ "$sendEMail_CC_Name" != "TBD" ] && \
       [ -n "$sendEMail_CC_Address" ] && [ "$sendEMail_CC_Address" != "TBD" ]
    then
-       [ -z "$CC_NAME" ] && CC_NAME="$sendEMail_CC_Name"
-       [ -z "$CC_ADDRESS" ] && CC_ADDRESS="$sendEMail_CC_Address"
+       CC_NAME="${CC_NAME:-$sendEMail_CC_Name}"
+       CC_ADDRESS="${CC_ADDRESS:-$sendEMail_CC_Address}"
    fi
 
-   isEMailConfigEnabledInAMTM=true
+   isEMailConfigReady=true
    return 0
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_GetEMailPassword_()
+{
+   if ! "$isEMailConfigReady"
+   then
+       return 1
+   fi
+
+   local decoded
+
+   case "$emailConfigSource" in
+       native)
+           # Return everything after the first colon in the saved credentials. #
+           if ! decoded="$(printf '%s' "$emailCredsENC" | openssl base64 -d -A)"
+           then
+               return 1
+           fi
+
+           printf '%s' "${decoded#*:}"
+           ;;
+       amtm)
+           # Older amtm profiles use the default OpenSSL options. #
+           set -- "$emailPwEnc"
+
+           if [ "$emailPwEnc" = legacy ]
+           then
+               set --
+           fi
+
+           openssl aes-256-cbc "$@" -d -in "$amtmMailPswdFile" \
+               -pass pass:ditbabot,isoi
+           ;;
+       *)
+           return 1
+           ;;
+   esac
 }
 
 ##----------------------------------------##
@@ -4563,22 +5131,69 @@ _CheckEMailConfigFileFromAMTM_()
 ##----------------------------------------##
 _SendEMailNotification_()
 {
-   if [ $# -eq 0 ] || [ -z "$1" ]  || \
-   [ "$sendEMailNotificationsFlag" != "ENABLED" ] || \
-   ! _CheckEMailConfigFileFromAMTM_ 1
-   then return 1 ; fi
-
-   local CC_ADDRESS_OK=""  mailpswd
-   local curlRetCode  statusCODE  statusSTRx  httpStatusSTR
-
-   [ -z "$FROM_NAME" ] && FROM_NAME="$ScriptFNameTag"
-   [ -z "$FRIENDLY_ROUTER_NAME" ] && FRIENDLY_ROUTER_NAME="$MODEL_ID"
-
-   if [ -n "$CC_NAME" ] && [ -n "$CC_ADDRESS" ]
-   then CC_ADDRESS_OK=TRUE
+   if [ $# -eq 0 ] || [ -z "$1" ]
+   then
+       return 1
    fi
 
-   ! _CreateEMailContent_ "$1" && return 1
+   local curlFlags="-vLSs"  manualTest=false
+   local CC_ADDRESS_OK=""  mailpswd=""
+   local curlRetCode  statusCODE  statusSTRx  httpStatusSTR
+
+   # Only an interactive test may bypass disabled notifications. #
+   if [ "$1" = FW_UPDATE_TEST_EMAIL ] && [ "${2:-}" = -manual ]
+   then
+       if ! "$isInteractive"
+       then
+           return 1
+       fi
+       manualTest=true
+   elif [ "$sendEMailNotificationsFlag" != ENABLED ]
+   then
+       return 1
+   fi
+
+   # Reload once and respect any change to the notification preference. #
+   if ! _LoadEMailConfig_ 1 send
+   then
+       return 1
+   fi
+
+   if ! "$manualTest" && [ "$sendEMailNotificationsFlag" != ENABLED ]
+   then
+       return 1
+   fi
+
+   # Use the same CC recipient for the preview and the outgoing message. #
+   if [ -n "$CC_NAME" ] && [ -n "$CC_ADDRESS" ]
+   then
+       CC_ADDRESS_OK=TRUE
+   fi
+
+   ## Confirm a Manual Test Email ##
+   if "$manualTest"
+   then
+       printf "\nTest recipient: ${GRNct}%s${NOct}\n" "$TO_ADDRESS"
+
+       if [ -n "$CC_ADDRESS_OK" ]
+       then
+           printf "CC: ${GRNct}%s${NOct}\n" "$CC_ADDRESS"
+       fi
+
+       if ! _WaitForYESorNO_ 'Send a test email now?'
+       then
+           return 1
+       fi
+   fi
+
+   ## Prepare the Email Message ##
+   FROM_NAME="${FROM_NAME:-$ScriptFNameTag}"
+   FRIENDLY_ROUTER_NAME="${FRIENDLY_ROUTER_NAME:-$MODEL_ID}"
+
+   if ! _CreateEMailContent_ "$1"
+   then
+       return 1
+   fi
 
    if "$isInteractive"
    then
@@ -4588,9 +5203,19 @@ _SendEMailNotification_()
 
    _UserTraceLog_ "SENDING email notification [$1]..."
 
-   mailpswd="$(openssl aes-256-cbc "$emailPwEnc" -d -in "$amtmMailPswdFile" -pass pass:ditbabot,isoi)"
+   # Native credentials were decoded during validation. Keep amtm decryption
+   # and verbose logging on the original delivery path.
+   if [ "$emailConfigSource" = native ]
+   then
+       curlFlags="-LSs"
+   elif ! mailpswd="$(_GetEMailPassword_)"
+   then
+       mailpswd=""
+   fi
+
    if [ -z "$mailpswd" ]
    then
+       rm -f "$tempEMailContent"
        Say "${REDct}**ERROR**${NOct}: Failure to extract email password."
        return 1
    fi
@@ -4598,7 +5223,7 @@ _SendEMailNotification_()
    printf '' > "$curlErrLogFPath"
    printf '' > "$curlTmpLogFPath"
 
-   curl -vLSs --retry 3 --retry-delay 5 --retry-connrefused \
+   curl "$curlFlags" --retry 3 --retry-delay 5 --retry-connrefused \
    --connect-timeout 30 --max-time 60 \
    -w "${curlHTTPstatusStr}: %{http_code}\n" \
    --output /dev/null --stderr "$curlErrLogFPath" \
@@ -4710,6 +5335,8 @@ _AddPostUpdateEmailNotifyScriptHook_()
    #
    elif ! grep -qE "$POST_UPDATE_EMAIL_SCRIPT_JOB" "$hookScriptFile"
    then
+      _EnsureHookNewline_ "$hookScriptFile" || return 1
+
       jobHookAdded=true
       echo "$POST_UPDATE_EMAIL_SCRIPT_HOOK" >> "$hookScriptFile"
    fi
@@ -5645,12 +6272,18 @@ _IgnoreKeypresses_()
 ##----------------------------------------##
 _GetRawKeypress_() 
 {
-   if [ -n "${gSavedSTTY:+xSETOKx}" ]
-   then stty "$gSavedSTTY" ; stty echo
+   # Keep echo off between single-byte reads of the SMTP password. #
+   if [ $# -eq 0 ] && [ -n "${gSavedSTTY:+xSETOKx}" ]
+   then
+       stty "$gSavedSTTY"
+       stty echo
    fi
+
    local savedSettings="$(stty -g)"
    stty -icanon -echo
-   dd bs=64 count=1 2>/dev/null
+
+   dd bs="${1:-64}" count=1 2>/dev/null
+
    stty "$savedSettings"
    stty -echo
 }
@@ -5948,6 +6581,14 @@ _GetPasswordInput_()
    fi
    PSWDprompt="$1"
 
+   # SMTP passwords use the same editor with different length and input rules. #
+   local smtpPassword=false  invalidKey=false
+
+   if [ "${2:-}" = smtp ]
+   then
+       smtpPassword=true
+   fi
+
    _TabKeyDebounceWait_()
    {
       touch "$tabKeyDebounceSem"
@@ -5965,18 +6606,26 @@ _GetPasswordInput_()
 
    _ShowPSWDPrompt_()
    {
-      local pswdTemp  LENct  LENwd
+      local pswdTemp="$newPSWDtmpStr"  LENct="$GRNct"  LENwd="02"
+
       if [ "$showPSWD" = "1" ]
-      then pswdTemp="$newPSWDstring"
-      else pswdTemp="$newPSWDtmpStr"
+      then
+          pswdTemp="$newPSWDstring"
       fi
+
       if [ "$newPSWDlength" -eq 0 ]
-      then LENwd="" ; else LENwd="02"
+      then
+          LENwd=""
       fi
-      if [ "$newPSWDlength" -lt "$PSWDstrLenMIN" ] || \
-         [ "$newPSWDlength" -gt "$PSWDstrLenMAX" ]
-      then LENct="$REDct" ; else LENct="$GRNct"
+
+      # Only the router password is subject to the firmware length limits. #
+      if ! "$smtpPassword" && \
+         { [ "$newPSWDlength" -lt "$PSWDstrLenMIN" ] || \
+           [ "$newPSWDlength" -gt "$PSWDstrLenMAX" ] ; }
+      then
+          LENct="$REDct"
       fi
+
       printf "\033[1A\r\033[0K${PSWDprompt}\n"
       printf "\r\033[0K[Length=${LENct}%${LENwd}d${NOct}]: %s" "$newPSWDlength" "$pswdTemp"
    }
@@ -5994,44 +6643,86 @@ _GetPasswordInput_()
 
    while true
    do
-      theChar="$(_GetRawKeypress_)"
+      if "$smtpPassword"
+      then
+          # Append a marker so the shell preserves Enter as a newline. #
+          theChar="$(_GetRawKeypress_ 1 ; printf .)"
+          theChar="${theChar%.}"
+
+          # An empty read after removing the marker means end of input. #
+          if [ -z "$theChar" ]
+          then
+              return 2
+          fi
+      else
+          theChar="$(_GetRawKeypress_)"
+      fi
+
       charNum="$(printf "%d" "'$theChar")"
       keypressLen="${#theChar}"
       keypressCnt="$((keypressCnt + keypressLen))"
 
-      ##<ENTER>##
-      if echo "$charNum" | grep -qE "^(0|10|13)$"
-      then
-          if echo "$newPSWDstring" | grep -qE "^[[:blank:]]+$"
+      case "$charNum" in
+      0|10|13)   ## Enter ##
+          # SMTP accepts an empty edit to keep the saved password. #
+          if "$smtpPassword"
           then
-              newPSWDstring=""
-              printf "\n\n${REDct}**ERROR**${NOct}: Password string cannot be all blank spaces.\n"
-              retCode=1
-          elif [ "$newPSWDlength" -ge "$PSWDstrLenMIN" ] && \
-               [ "$newPSWDlength" -le "$PSWDstrLenMAX" ]
-          then
-              echo
+              if "$invalidKey"
+              then
+                  return 1
+              fi
               retCode=0
+          elif echo "$newPSWDstring" | grep -qE "^[[:blank:]]+$"
+          then
+              printf "\n\n${REDct}**ERROR**${NOct}: Password string cannot be all blank spaces.\n"
           elif [ "$newPSWDlength" -lt "$PSWDstrLenMIN" ]
           then
-              newPSWDstring=""
               printf "\n\n${REDct}**ERROR**${NOct}: Password length is less than allowed minimum length "
               printf "[MIN=${GRNct}${PSWDstrLenMIN}${NOct}].\n"
-              retCode=1
           elif [ "$newPSWDlength" -gt "$PSWDstrLenMAX" ]
           then
-              newPSWDstring=""
               printf "\n\n${REDct}**ERROR**${NOct}: Password length is greater than allowed maximum length "
               printf "[MAX=${GRNct}${PSWDstrLenMAX}${NOct}].\n"
-              retCode=1
+          else
+              retCode=0
           fi
-          keypressCnt=0
-          break
-      fi
 
-      ##<ESC>: cancel and keep previous password string ##
-      if [ "$charNum" -eq 27 ] && [ -n "$thePWSDstring" ]
+          if [ "$retCode" -eq 0 ]
+          then
+              echo
+          else
+              newPSWDstring=""
+          fi
+          break
+          ;;
+
+      8|127|21)  ## Backspace, Delete and Ctrl+U ##
+          if [ "$newPSWDlength" -gt 0 ]
+          then
+              if [ "$charNum" -eq 21 ]
+              then
+                  newPSWDstring=""
+              else
+                  newPSWDstring="${newPSWDstring%?}"
+              fi
+
+              newPSWDlength="${#newPSWDstring}"
+              newPSWDtmpStr="$(_ShowAsterisks_ "$newPSWDlength")"
+              _ShowPSWDPrompt_
+          fi
+          keypressCnt="$newPSWDlength"
+          continue
+          ;;
+      esac
+
+      ##<ESC>: Cancel SMTP setup or restore the router password ##
+      if [ "$charNum" -eq 27 ] && { "$smtpPassword" || [ -n "$thePWSDstring" ] ; }
       then
+          if "$smtpPassword"
+          then
+              return 2
+          fi
+
           if [ "$keypressCnt" -gt 0 ]
           then keypressCnt="$((keypressCnt - 1))"
           fi
@@ -6062,43 +6753,13 @@ _GetPasswordInput_()
           continue
       fi
 
-      ##<BACKSPACE>##
-      if echo "$charNum" | grep -qE "^(8|127)$"
-      then
-          if [ "$keypressCnt" -gt 0 ]
-          then keypressCnt="$((keypressCnt - 1))"
-          fi
-          if [ "$newPSWDlength" -gt 0 ]
-          then
-              newPSWDstring="${newPSWDstring%?}"
-              newPSWDlength="${#newPSWDstring}"
-              keypressCnt="$newPSWDlength"
-              newPSWDtmpStr="$(_ShowAsterisks_ "$newPSWDlength")"
-              _ShowPSWDPrompt_
-          fi
-          continue
-      fi
-
-      ##<BACKSPACE ALL>##
-      if [ "$charNum" -eq 21 ]
-      then
-          if [ "$newPSWDlength" -gt 0 ]
-          then
-              newPSWDstring=""
-              newPSWDlength=0
-              newPSWDtmpStr="$(_ShowAsterisks_ "$newPSWDlength")"
-              _ShowPSWDPrompt_
-          fi
-          keypressCnt=0
-          continue
-      fi
-
-      ## ONLY 7-bit ASCII printable characters are VALID ##
-      if [ "$charNum" -gt 31 ] && [ "$charNum" -lt 127 ]
+      ## Router passwords accept only printable 7-bit ASCII. ##
+      if [ "$charNum" -gt 31 ] && { [ "$charNum" -lt 127 ] || "$smtpPassword" ; }
       then
           prevxStrLen="$newPSWDlength"
           previousStr="$newPSWDstring"
-          if [ "$newPSWDlength" -lt "$PSWDstrLenMAX" ]
+
+          if "$smtpPassword" || [ "$newPSWDlength" -lt "$PSWDstrLenMAX" ]
           then
               newPSWDstring="${newPSWDstring}${theChar}"
               newPSWDlength="${#newPSWDstring}"
@@ -6119,6 +6780,12 @@ _GetPasswordInput_()
           keypressCnt="$newPSWDlength"
           _ShowPSWDPrompt_
           continue
+      fi
+
+      # Remember an unsupported control character until the user presses Enter. #
+      if "$smtpPassword"
+      then
+          invalidKey=true
       fi
    done
 
@@ -12446,6 +13113,12 @@ _CheckDNSResolutionForHost_()
 ##------------------------------------------##
 _PostUpdateEmailNotification_()
 {
+   # Startup may have discarded a disabled or incomplete notification. #
+   if [ ! -s "$saveEMailInfoMsg" ]
+   then
+       return 1
+   fi
+
    if [ "$(Get_Custom_Setting CheckChangeLog)" = "ENABLED" ]
    then
       Update_Custom_Settings "FW_New_Update_Changelog_Approval" "TBD"
@@ -12506,13 +13179,13 @@ _PostUpdateEmailNotification_()
    Say "Checking internet connection before attempting to send email..."
    _CheckInternetConnectionWithPings_
 
-   # Load the configured SMTP host, then verify that the exact host curl
-   # will use can be resolved before attempting the notification.
-   if ! _CheckEMailConfigFileFromAMTM_ 1
+   # Load the active profile before checking its SMTP hostname. #
+   if ! _LoadEMailConfig_ 1
    then
        Say "${YLWct}**WARNING**${NOct}: Email configuration is not ready. Post-update email state was preserved for retry."
        return 1
    fi
+
    if ! _CheckDNSResolutionForHost_ "$SMTP"
    then
        Say "${YLWct}**WARNING**${NOct}: SMTP DNS is not ready. Post-update email state was preserved for retry."
@@ -12524,6 +13197,12 @@ _PostUpdateEmailNotification_()
    if ! _AcquireLock_ cliOptsLock
    then
        Say "${YLWct}**WARNING**${NOct}: Unable to reacquire cliOptsLock. Post-update email state was preserved for retry."
+       return 1
+   fi
+
+   # Another sender may have finished while this one waited for the network. #
+   if [ ! -s "$saveEMailInfoMsg" ]
+   then
        return 1
    fi
 
@@ -12891,6 +13570,505 @@ _DoUnInstallation_()
    _DoExit_ 0
 }
 
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_EMailPrompt_()
+{
+   local label="$1"  current="$2"  example="$3"  explanation="$4"
+   local fieldType="${5:-text}"  answer
+
+   # Send the prompts to stderr so the caller captures only the answer. #
+   {
+       printf '\n%s\n' "$explanation"
+
+       if [ "$fieldType" = router ]
+       then
+           printf 'Use 2-16 letters or digits. You can use - or _ between them.\n'
+           printf 'Leave unset to use the router model (%s).\n' "$MODEL_ID"
+       fi
+
+       printf "Example: ${GRNct}%s${NOct}\n" "$example"
+
+       # The password editor handles masking, Tab and Esc. #
+       if [ "$fieldType" = password ]
+       then
+           printf "[${MGNTct}<TAB>${NOct} key to show/hide, "
+           printf "${MGNTct}<ESC>${NOct} key to exit to Email Settings]"
+
+           if [ -n "$emailCredsENC" ]
+           then
+               printf ' [<Enter> to keep]'
+           fi
+           printf '\n\n'
+
+           _GetPasswordInput_ "${BOLDct}${label}${NOct}" smtp
+           return $?
+       fi
+
+       # Only the optional router name can be cleared. #
+       printf "[${GRNct}e${NOct}=Exit to Email Settings]"
+
+       if [ -n "$current" ]
+       then
+           printf ' [<Enter> to keep]'
+
+           if [ "$fieldType" = router ]
+           then
+               printf " [${GRNct}C${NOct}=Clear]"
+           fi
+       fi
+
+       printf "\n${BOLDct}%s${NOct}" "$label"
+
+       if [ -n "$current" ]
+       then
+           printf " [${GRNct}%s${NOct}]" "$current"
+       fi
+       printf ':  '
+   } >&2
+
+   # Return 2 on cancellation so the menu can skip the save prompt. #
+   if ! IFS= read -r answer
+   then
+       return 2
+   fi
+
+   case "$answer" in
+       e|E|exit|Exit)
+           return 2
+           ;;
+       c|C)
+           if [ "$fieldType" = router ]
+           then
+               return 0
+           fi
+           ;;
+       *[[:cntrl:]]*)
+           return 1
+           ;;
+   esac
+
+   # Keep the displayed value when the user presses Enter. #
+   printf '%s' "${answer:-$current}"
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_EditEMailProfile_()
+(
+   local password  profile
+   local previousAccount=""  previousProtocol=""  defaultPort=587
+
+   # Work in a subshell so cancellation discards the pending changes. #
+   if [ "$1" = 4 ]
+   then
+       ## Import amtm Email Settings ##
+       if "$hasNativeEMail"
+       then
+           printf "\n${YLWct}This will replace your MerlinAU SMTP profile.${NOct}\n"
+       fi
+
+       if ! _LoadEMailConfig_ 1 import
+       then
+           printf "${REDct}Cannot load the amtm profile.${NOct} "
+           printf "Use option ${GRNct}1${NOct} for manual setup.\n"
+           exit 1
+       fi
+
+       printf "Copy ${GRNct}amtm${NOct} settings and password into MerlinAU.\n"
+       printf 'MerlinAU keeps its own CC, format and notification preferences.\n'
+
+       if [ -n "$SSL_FLAG" ]
+       then
+           printf "${YLWct}The amtm SSL override will not be copied.${NOct}\n"
+       fi
+
+       FROM_NAME="${FROM_NAME:-$ScriptFNameTag}"
+
+   elif [ "$1" = 1 ]
+   then
+       ## Configure MerlinAU Email Settings ##
+       if [ "$emailConfigSource" = native ]
+       then
+           # Remember which account owns the saved password. #
+           previousAccount="$PROTOCOL://$SMTP:$PORT:$USERNAME"
+           previousProtocol="$PROTOCOL"
+       else
+           # Start with the manual defaults, never the active amtm account. #
+           _LoadEMailConfig_ 0 new
+       fi
+
+       # An input error returns 1. A cancellation returns 2 to the menu. #
+       SMTP="$(_EMailPrompt_ 'SMTP hostname' "$SMTP" 'smtp.gmail.com' \
+           'Enter the outgoing mail server without a port or protocol.')" || exit $?
+
+       PROTOCOL="$(_EMailPrompt_ 'SMTP protocol' "$PROTOCOL" 'smtp' \
+           'Use smtp for STARTTLS or smtps for implicit TLS.')" || exit $?
+
+       # Keep the saved port unless the protocol changes. #
+       if [ "$PROTOCOL" = smtps ]
+       then
+           defaultPort=465
+       elif [ "$PROTOCOL" != smtp ] && [ "$PROTOCOL" != "$previousProtocol" ]
+       then
+           printf "${REDct}Invalid SMTP protocol.${NOct}\n"
+           exit 1
+       fi
+
+       if [ "$PROTOCOL" != "$previousProtocol" ]
+       then
+           PORT="$defaultPort"
+       fi
+
+       PORT="$(_EMailPrompt_ 'SMTP port' "$PORT" "$defaultPort" \
+           "Enter the port your provider lists for $PROTOCOL.")" || exit $?
+
+       USERNAME="$(_EMailPrompt_ 'SMTP username' "$USERNAME" 'alex@gmail.com' \
+           'Enter the account login, usually your full email address.')" || exit $?
+
+       ## Sender and recipient details ##
+       FROM_ADDRESS="$(_EMailPrompt_ 'Sender address' "$FROM_ADDRESS" \
+           'alex@gmail.com' \
+           'Use an address this account can send mail from.')" || exit $?
+
+       FROM_NAME="$(_EMailPrompt_ 'Sender name' "$FROM_NAME" 'Home Router' \
+           'This name appears beside the sender address in your inbox.')" || exit $?
+
+       TO_ADDRESS="$(_EMailPrompt_ 'Recipient address' "$TO_ADDRESS" \
+           'sam@example.com' \
+           'Choose where to send alerts. You can use your own address.')" || exit $?
+
+       TO_NAME="$(_EMailPrompt_ 'Recipient name' "$TO_NAME" 'Sam Lee' \
+           'The To field shows this name. It defaults to the address.')" || exit $?
+
+       FRIENDLY_ROUTER_NAME="$(_EMailPrompt_ 'Router name' "$FRIENDLY_ROUTER_NAME" \
+           'Home-Office' 'This optional name identifies the router in email alerts.' \
+           router)" || exit $?
+   else
+       exit 1
+   fi
+
+   ## Validate the Imported or Manually Entered Settings ##
+   # The colon separates the username from the password. #
+   case "$USERNAME" in
+       ''|*:*|*[[:cntrl:]]*)
+           printf "${REDct}Invalid SMTP username.${NOct}\n"
+           exit 1
+           ;;
+   esac
+
+   if ! _ValidNativeEMail_
+   then
+       printf "${REDct}Invalid SMTP server, port, name or address.${NOct}\n"
+       exit 1
+   fi
+
+   ## SMTP Password Entry ##
+   if [ "$1" = 1 ]
+   then
+       local thePWSDstring=""  newPSWDstring=""
+
+       # Preload only if the host, protocol, port and username are unchanged. #
+       if [ "$PROTOCOL://$SMTP:$PORT:$USERNAME" != "$previousAccount" ]
+       then
+           emailCredsENC=""
+       elif [ -n "$emailCredsENC" ]
+       then
+           if ! thePWSDstring="$(_GetEMailPassword_)"
+           then
+               exit 1
+           fi
+       fi
+
+       # Restore terminal echo if the user cancels or the read is interrupted. #
+       trap 'exit 1' HUP INT TERM
+       trap '_IgnoreKeypresses_ OFF ; echo' EXIT
+
+       if ! _IgnoreKeypresses_ ON
+       then
+           exit 1
+       fi
+
+       _EMailPrompt_ 'SMTP password' '' 'abcdefghijklmnop' \
+           'Enter the account password or the required app password.' \
+           password || exit $?
+       trap - EXIT HUP INT TERM
+
+       # An empty entry keeps the saved credentials for the same account. #
+       if [ -n "$thePWSDstring" ]
+       then
+           if ! emailCredsENC="$(_EncodeCredentials_ "$USERNAME" "$thePWSDstring")"
+           then
+               exit 1
+           fi
+       fi
+       unset thePWSDstring newPSWDstring
+
+       if [ -z "$emailCredsENC" ]
+       then
+           printf "${REDct}SMTP password required.${NOct}\n"
+           exit 1
+       fi
+   fi
+
+   ## Review the Email Settings ##
+   printf "\n${SEPstr}\n"
+   printf "Server: ${GRNct}%s://%s:%s${NOct}\n" "$PROTOCOL" "$SMTP" "$PORT"
+   printf "From:   ${GRNct}%s${NOct} <%s>\n" "$FROM_NAME" "$FROM_ADDRESS"
+
+   if [ -z "$TO_NAME" ] || [ "$TO_NAME" = "$TO_ADDRESS" ]
+   then
+       printf "To:     ${GRNct}%s${NOct}\n" "$TO_ADDRESS"
+   else
+       printf "To:     ${GRNct}%s${NOct} <%s>\n" "$TO_NAME" "$TO_ADDRESS"
+   fi
+
+   printf "Router: ${GRNct}%s${NOct}\n" "${FRIENDLY_ROUTER_NAME:-$MODEL_ID}"
+   printf "${SEPstr}\n"
+
+   if ! _WaitForYESorNO_ 'Save and use this MerlinAU SMTP profile?'
+   then
+       exit 2
+   fi
+
+   # Read the amtm password only after the user confirms the import. #
+   if [ "$1" = 4 ]
+   then
+       if ! password="$(_GetEMailPassword_ 2>/dev/null)"
+       then
+           printf "${REDct}Unable to read the amtm password.${NOct}\n"
+           exit 1
+       fi
+
+       case "$password" in
+           ''|*[[:cntrl:]]*)
+               exit 1
+               ;;
+       esac
+
+       if ! emailCredsENC="$(_EncodeCredentials_ "$USERNAME" "$password")"
+       then
+           exit 1
+       fi
+       unset password
+   fi
+
+   ## Save the Complete Profile in One Settings Update ##
+   # Omit the router name when the model is used as the default. #
+   profile="$(printf '%s\n' \
+       "email_smtp_host $SMTP" \
+       "email_smtp_port $PORT" \
+       "email_smtp_protocol $PROTOCOL" \
+       "email_smtp_from $FROM_ADDRESS" \
+       "email_smtp_from_name \"$FROM_NAME\"" \
+       "email_smtp_to $TO_ADDRESS" \
+       "email_smtp_to_name \"$TO_NAME\"" \
+       "email_credentials_base64 $emailCredsENC" \
+       ${FRIENDLY_ROUTER_NAME:+"email_smtp_router $FRIENDLY_ROUTER_NAME"})"
+
+   Update_Custom_Settings email_smtp_profile "$profile"
+)
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_ShowEMailSource_()
+{
+   local sourceLabel=unavailable  sourceColor="$REDct"
+
+   # Identify a damaged native profile in the menu so it can be repaired. #
+   if "$isEMailConfigReady"
+   then
+       sourceLabel="$emailConfigSource"
+       sourceColor="$GRNct"
+   elif [ "${1:-}" != result ] && "$hasNativeEMail"
+   then
+       sourceLabel="invalid native profile"
+   fi
+
+   # Use the full source label on the results screen. #
+   if [ "${1:-}" = result ]
+   then
+       printf "\nEmail source: ${sourceColor}%s${NOct}\n" "$sourceLabel"
+   else
+       printf "${padStr}[Current Source: ${sourceColor}%s${NOct}]\n" "$sourceLabel"
+   fi
+}
+
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-26] ##
+##---------------------------------------##
+_EMailProfileMenu_()
+{
+   local choice  availableOptions
+   local showResult=false
+
+   if ! "$isInteractive"
+   then
+       return 1
+   fi
+
+   while true
+   do
+       # A save, import or removal may have changed the active profile. #
+       _RefreshEMailConfig_
+
+       if "$showResult"
+       then
+           _ShowEMailSource_ result
+           _WaitForEnterKey_ "$emailMenuReturnPromptStr"
+           showResult=false
+       fi
+
+       # Record the available choices as the menu is displayed. #
+       availableOptions="1 3"
+
+       ## Email Settings Menu ##
+       clear
+       _ShowLogo_
+       printf "===================== Email Settings =====================\n"
+       printf '%s\n\n' "$SEPstr"
+       _ShowEMailSource_
+
+       printf "\n  ${GRNct}1${NOct}.  Configure MerlinAU Email Settings\n"
+
+       if "$isEMailConfigReady"
+       then
+           availableOptions="$availableOptions 2"
+           printf "  ${GRNct}2${NOct}.  Send a Test Email\n"
+       fi
+
+       printf "  ${GRNct}3${NOct}.  Common SMTP Server Settings\n"
+
+       if [ -s "$amtmMailConfFile" ] && [ -s "$amtmMailPswdFile" ]
+       then
+           availableOptions="$availableOptions 4"
+           printf "  ${GRNct}4${NOct}.  Import amtm Email Settings\n"
+       fi
+
+       if "$hasNativeEMail"
+       then
+           availableOptions="$availableOptions 5"
+           printf "  ${GRNct}5${NOct}.  Remove MerlinAU Email Profile\n"
+       fi
+
+       if "$isEMailConfigReady" && [ "$sendEMailNotificationsFlag" = ENABLED ]
+       then
+           availableOptions="$availableOptions ef se"
+
+           # Format Types: "HTML" or "Plain Text" #
+           printf "\n ${GRNct}ef${NOct}.  Set Email Format Type"
+           printf "\n${padStr}[Current Format: ${GRNct}%s${NOct}]\n" \
+               "$sendEMailFormaType"
+
+           # Secondary Email Address Setup for "CC" option #
+           printf "\n ${GRNct}se${NOct}.  Set Email Notifications Secondary Address"
+
+           if [ -n "$CC_NAME" ] && [ -n "$CC_ADDRESS" ]
+           then
+               printf "\n${padStr}[Current Name/Alias: ${GRNct}%s${NOct}]" "$CC_NAME"
+               printf "\n${padStr}[Current 2nd Address: ${GRNct}%s${NOct}]\n" \
+                   "$CC_ADDRESS"
+           else
+               echo
+           fi
+       fi
+
+       printf "\n  ${GRNct}e${NOct}.  Exit to Advanced Options Menu\n"
+       printf '%s\nEnter selection:  ' "$SEPstr"
+
+       if ! read -r choice
+       then
+           return 0
+       fi
+
+       case "$choice" in
+           ''|e|E|exit|Exit) return 0 ;;
+       esac
+
+       # Hidden options must also be rejected at the keyboard. #
+       case " $availableOptions " in
+           *" $choice "*) ;;
+           *) choice=invalid ;;
+       esac
+
+       ## Process the Selected Email Option ##
+       case "$choice" in
+           1|4)
+               # Configure and import share the same save confirmation. #
+               if _EditEMailProfile_ "$choice"
+               then
+                   printf "\n${GRNct}Email settings saved.${NOct} "
+                   printf "Use ${GRNct}em${NOct} to toggle notifications.\n"
+               elif [ "$?" -eq 2 ]
+               then
+                   # A canceled edit returns directly to Email Settings. #
+                   continue
+               else
+                   printf "\n${YLWct}Email settings unchanged.${NOct}\n"
+               fi
+               ;;
+
+           2)
+               _SendEMailNotification_ FW_UPDATE_TEST_EMAIL -manual
+               ;;
+
+           3)
+               # Common SMTP server settings #
+               printf "\n${BOLDct}%-13s %-24s %s${NOct}\n" \
+                   'Provider' 'Server' 'Port / protocol'
+               printf "%-13s ${GRNct}%-24s${NOct} %s\n" \
+                   'Gmail'       smtp.gmail.com         '465 smtps or 587 smtp' \
+                   'mail.com'    smtp.mail.com          '465 smtps or 587 smtp' \
+                   'Yahoo Mail'  smtp.mail.yahoo.com    '465 smtps or 587 smtp' \
+                   'Outlook.com' smtp-mail.outlook.com  '587 smtp (OAuth2 required)'
+
+               printf "\n${GRNct}smtp${NOct} uses STARTTLS. "
+               printf "${GRNct}smtps${NOct} uses implicit TLS.\n"
+               printf "Use an app password if needed. ${YLWct}No OAuth2 support.${NOct}\n"
+               ;;
+
+           5)
+               # Remove only the native profile. Leave the amtm files in place. #
+               printf "\nExisting ${GRNct}amtm${NOct} settings will be used if available.\n"
+
+               if ! _WaitForYESorNO_ 'Remove the MerlinAU SMTP profile?'
+               then
+                   continue
+               fi
+
+               if ! Update_Custom_Settings email_smtp_profile remove
+               then
+                   printf "${REDct}Unable to remove SMTP settings.${NOct}\n"
+               fi
+               ;;
+
+           # The format and CC editors handle their own return prompts. #
+           ef)
+               echo
+               _SetEMailFormatType_
+               continue
+               ;;
+
+           se)
+               echo
+               _SetSecondaryEMailAddress_
+               continue
+               ;;
+
+           *)
+               _InvalidMenuSelection_
+               continue
+               ;;
+       esac
+
+       # Show the updated source before clearing the results. #
+       showResult=true
+   done
+}
+
 ##-------------------------------------##
 ## Added by Martinski W. [2024-Feb-18] ##
 ##-------------------------------------##
@@ -12920,7 +14098,7 @@ _SetEMailFormatType_()
        printf "\nChoose the format type for email notifications:\n"
        printf "\n  ${GRNct}1${NOct}. HTML\n"
        printf "\n  ${GRNct}2${NOct}. Plain Text\n"
-       printf "\n  ${GRNct}e${NOct}. Exit to Advanced Menu\n"
+       printf "\n  ${GRNct}e${NOct}. Exit to Email Settings\n"
        printf "${SEPstr}\n"
        printf "[$currFormatStr] Enter selection:  "
        read -r userInput
@@ -12944,15 +14122,21 @@ _SetEMailFormatType_()
 
    if [ "$nextFormatOpt" = "$currFormatOpt" ]
    then
-       _RunEMailNotificationTest_ && _WaitForEnterKey_ "$advnMenuReturnPromptStr"
+       # With no change, pause only if the user requested a test. #
+       if _RunEMailNotificationTest_
+       then
+           _WaitForEnterKey_ "$emailMenuReturnPromptStr"
+       fi
+
        return 0
    fi
 
    Update_Custom_Settings FW_New_Update_EMail_FormatType "$nextFormatOpt"
    printf "\nThe email format type was updated successfully.\n"
 
+   # Return to Email Settings after the optional test. #
    _RunEMailNotificationTest_
-   _WaitForEnterKey_ "$advnMenuReturnPromptStr"
+   _WaitForEnterKey_ "$emailMenuReturnPromptStr"
 }
 
 ##----------------------------------------##
@@ -12966,6 +14150,7 @@ _SetSecondaryEMailAddress_()
    local currCC_AddrStr="Current Address:"
    local invalidChars='[][" *?\\]'  #Avoid initial parsing issues#
    local clearOptStr="${GRNct}C${NOct}=Clear/Remove Setting"
+   local exitOptStr="${GRNct}e${NOct}=Exit to Email Settings"
    local doReturnToMenu  doClearSetting  minCharLen  maxCharLen  curCharLen
 
    currCC_NameOpt="$(Get_Custom_Setting FW_New_Update_EMail_CC_Name)"
@@ -12990,10 +14175,14 @@ _SetSecondaryEMailAddress_()
    while true
    do
        printf "\nEnter a secondary email address to receive email notifications.\n"
+
        if [ -z "$currCC_AddrOpt" ]
-       then printf "[${theADExitStr}]\n"
-       else printf "[${theADExitStr}] [${clearOptStr}]\n"
+       then
+           printf "[${exitOptStr}]\n"
+       else
+           printf "[${exitOptStr}] [${clearOptStr}]\n"
        fi
+
        printf "[${currCC_AddrStr}]:  "
        read -r userInput
 
@@ -13048,7 +14237,7 @@ _SetSecondaryEMailAddress_()
        Update_Custom_Settings FW_New_Update_EMail_CC_Name 'TBD'
        Update_Custom_Settings FW_New_Update_EMail_CC_Address 'TBD'
        printf "\nThe secondary email address and associated name/alias were removed successfully.\n"
-       _WaitForEnterKey_ "$advnMenuReturnPromptStr"
+       _WaitForEnterKey_ "$emailMenuReturnPromptStr"
        return 0
    fi
 
@@ -13071,12 +14260,20 @@ _SetSecondaryEMailAddress_()
    while true
    do
        printf "\nEnter a name or alias for the secondary email address.\n"
-       printf "[${theADExitStr}]\n[${currCC_NameStr}]:  "
+       printf "[${exitOptStr}]\n[${currCC_NameStr}]:  "
        read -r userInput
 
-       if [ -z "$userInput" ] || \
-          printf '%s\n' "$userInput" | grep -qE "^(e|exit|Exit)$"
-       then doReturnToMenu=true ; break ; fi
+       # Enter keeps the displayed alias. Exiting cancels the address too. #
+       if [ -z "$userInput" ]
+       then
+           break
+       fi
+
+       if printf '%s\n' "$userInput" | grep -qE "^(e|exit|Exit)$"
+       then
+           doReturnToMenu=true
+           break
+       fi
 
        curCharLen="${#userInput}"
        if [ "$curCharLen" -lt "$minCharLen" ] || [ "$curCharLen" -gt "$maxCharLen" ]
@@ -13090,10 +14287,20 @@ _SetSecondaryEMailAddress_()
        break;
    done
 
+   if "$doReturnToMenu"
+   then
+       return 0
+   fi
+
    if [ "$nextCC_AddrOpt" = "$currCC_AddrOpt" ] && \
       [ "$nextCC_NameOpt" = "$currCC_NameOpt" ]
    then
-       _RunEMailNotificationTest_ && _WaitForEnterKey_ "$advnMenuReturnPromptStr"
+       # With no change, pause only if the user requested a test. #
+       if _RunEMailNotificationTest_
+       then
+           _WaitForEnterKey_ "$emailMenuReturnPromptStr"
+       fi
+
        return 0
    fi
 
@@ -13101,8 +14308,9 @@ _SetSecondaryEMailAddress_()
    Update_Custom_Settings FW_New_Update_EMail_CC_Address "$nextCC_AddrOpt"
    printf "\nThe secondary email address and associated name/alias were updated successfully.\n"
 
+   # Return to Email Settings after the optional test. #
    _RunEMailNotificationTest_
-   _WaitForEnterKey_ "$advnMenuReturnPromptStr"
+   _WaitForEnterKey_ "$emailMenuReturnPromptStr"
 }
 
 ##----------------------------------------##
@@ -13959,7 +15167,7 @@ _ShowAdvancedOptionsMenu_()
    clear
    _ShowLogo_
    printf "================== Advanced Options Menu =================\n"
-   printf "${SEPstr}\n"
+   printf '%s\n' "$SEPstr"
 
    _SetUp_FW_UpdateZIP_DirectoryPaths_
    printf "\n  ${GRNct}1${NOct}.  Set Directory for F/W Update File"
@@ -14083,9 +15291,14 @@ _ShowAdvancedOptionsMenu_()
         fi
     fi
 
-   # Additional Email Notification Options #
-   _WebUI_SetEmailConfigFileFromAMTM_
-   if _CheckEMailConfigFileFromAMTM_ 0
+   ## Email Settings and Notification Options ##
+   _RefreshEMailConfig_
+
+   # Keep setup available even when there is no active email profile. #
+   printf "\n ${GRNct}es${NOct}.  Configure Email Settings\n"
+   _ShowEMailSource_
+
+   if "$isEMailConfigReady"
    then
        # F/W Update Email Notifications #
        if "$mountWebGUI_OK" 
@@ -14100,28 +15313,11 @@ _ShowAdvancedOptionsMenu_()
        else
            printf "\n${padStr}[Currently ${REDct}DISABLED${NOct}]\n"
        fi
-
-       if [ "$sendEMailNotificationsFlag" = "ENABLED" ]
-       then
-           # Format Types: "HTML" or "Plain Text" #
-           printf "\n ${GRNct}ef${NOct}.  Set Email Format Type"
-           printf "\n${padStr}[Current Format: ${GRNct}${sendEMailFormaType}${NOct}]\n"
-
-           # Secondary Email Address Setup for "CC" option #
-           printf "\n ${GRNct}se${NOct}.  Set Email Notifications Secondary Address"
-           if [ -n "$CC_NAME" ] && [ -n "$CC_ADDRESS" ]
-           then
-               printf "\n${padStr}[Current Name/Alias: ${GRNct}%s${NOct}]" "$CC_NAME"
-               printf "\n${padStr}[Current 2nd Address: ${GRNct}%s${NOct}]\n" "$CC_ADDRESS"
-           else
-               echo
-           fi
-       fi
    fi
 
    printf "\n ${GRNct}un${NOct}.  Uninstall\n"
    printf "\n  ${GRNct}e${NOct}.  Return to Main Menu\n"
-   printf "${SEPstr}\n"
+   printf '%s\n' "$SEPstr"
 }
 
 ##---------------------------------------##
@@ -14271,23 +15467,19 @@ _AdvancedOptionsMenu_()
                else _InvalidMenuSelection_
                fi
                ;;
-           em) if "$isEMailConfigEnabledInAMTM"
-               then _Toggle_FW_UpdateEmailNotifications_
-               else _InvalidMenuSelection_
+
+           # Email setup is available before notifications can be enabled. #
+           es) _EMailProfileMenu_
+               ;;
+
+           em) if "$isEMailConfigReady"
+               then
+                   _Toggle_FW_UpdateEmailNotifications_
+               else
+                   _InvalidMenuSelection_
                fi
                ;;
-           ef) if "$isEMailConfigEnabledInAMTM" && \
-                  [ "$sendEMailNotificationsFlag" = "ENABLED" ]
-               then _SetEMailFormatType_
-               else _InvalidMenuSelection_
-               fi
-               ;;
-           se) if "$isEMailConfigEnabledInAMTM" && \
-                  [ "$sendEMailNotificationsFlag" = "ENABLED" ]
-               then _SetSecondaryEMailAddress_
-               else _InvalidMenuSelection_
-               fi
-               ;;
+
            un) _DoUnInstallation_ && _WaitForEnterKey_
                ;;
            e|E|exit) break
@@ -14801,108 +15993,3 @@ then
 fi
 
 #EOF#
-#Signed: 2026-12-22 14:20:37 UTC
-#-----BEGIN ML-DSA-87 SIGNATURE-----
-#paq5CVEVrXNl7dw+dCsYsbbNBU15gEO00SshDePXgwnDdBfE308rB0V0AS/Z+YXU
-#xRY9Bf/raropWRDmci3wMGtj0qENPHZbKdlZmwDb9I8sAy88Yfl73pbBoyhOJHpY
-#oAANFAzZRyFxA1pi6r0C5KZR9Wwm+PeGBVqqTXzno5WkNuTuiEEZVNx72yFFmLZC
-#Sq8/h04WYzW2qRNgvYU5ghSGMC5ygqx+gA9CDHv+/+5428A4pnQmTcLr8cKC47tp
-#zB6LLSz9kI+b+eSruS8pEfhCRAFaG54sQ16tNNlgUawYdX+414rgUfXCP2CzbLyF
-#/nnccOhhqOA7I4a7Eaf999VtMLnKPapq+e9OcT5TVZyx1jxZ23tYSp5wrSysrKjR
-#nHI5Vxa5uPaE4wXA4mvA0q6kX4HMJDk3ruZUYaQew+hOA/uW+n9kt6rzstNnjpUS
-#KoAmOFOIyLLu7aU5my8KafWjcDDEjGRRqsQNE+2qQNVu6ZQkcGmw2K3hoM9HRaql
-#CMhFTTXKheeC+5S/jSp44DH9elfMnqdPa84nc3tJcT0+RaU491C0gCzE7cM3V4tQ
-#yd/mSAVOrTzPL91DJxTh1ZrbFAbRxZIfUxhvb5AOrG8YiIB+mRG1Vgz7iAhPpQeJ
-#wvBwXH1EKE5zkuyJz1s3dLe40DQHdb3WQbfWpdS/E48ebtOUBw3YHevU+T2H3vU+
-#WPcFd5dfimezpz+V1ENdVjEhRJoNinAghmFdGkHwcK0Tq3iFZNeKpdKb+timOPrM
-#Ju4eDD821v44mZr2pfZ+nStsYWqZ9+rCA/Pgoxy5KswDOzC1GZdjUuRXr0czfhT/
-#15rkM0C7pbhZeG3fu9E4PdP3SIDKd0++d2iP2nP8/O0eDhUt0SigKaOJJUixZr8O
-#G7yBElKiVGIbeiP1MO/OVHswLKp8Wrs6Rf068s3Uqk9/M4dGQ2Eg5M9QW5DULdlw
-#mosxTLTUw4KSmuIJsD4TAXTQQ2jL5RHdC6+/y7HThd/MJkxUQzwiplDvOczCXyTz
-#1VruyBSYq0lEmP+VuEUlRPEtcGIV1nF3/itlgVv1RkFrcnzMKvWS0C8kfb3y4SgA
-#macWL/FN8SI5TL4D/OAUv/FP1Oke0XmYnNQndmSohWGRZqkIhtwcdX8Ri11iGZnh
-#Kavzkna7cLiE+vGAo1Mi6xvCTuVoRBHv1nRzSIhDfY2bWBJeii/rj4/ib5kmbeg1
-#VebiozHu9ympz1l6vK7E4BRKfpxFDhu5RogkGnluA3iby2C4o8y5e2dkig6kAAiK
-#wDKV3zgf2yJQ1P/DboaLJIJEmnpygykmTgalXV/5SSFjsGuNiX2OGA1YcBFXiNQx
-#8JQ91CwBUgCIUgJDpmFXTNd4m3R8dsbrIoBSSp8I2xZbQ1WHmdzrgiE+qLaPGaZd
-#0YLE8zW0LjeyKDFTnG7w1/DyJdZ1McvnGRoIRGK57B0O0qqkUhQOiYv7ja3+wJ3I
-#iWFUfOKHv65vorgaJV1s6WIkMEjUkbFd8ICEpQY798c6B4EbSYnhDyT7/FA/rmHB
-#s/orPzs1MO6mIgpJ3tyj0JYEhX7XtwrazynPR7/+AKhL7zOcpHjv0RvHEqln6E0l
-#gK0YtZTeW1chhEJChCpW/JZbE/5qqb1V0ieTIyj2Mf27KCGmhH13NBzMWEhqXIyP
-#oau5dIQ2KDGWcAXfGLTZTVdx79Xby1EBWkdbzVPtvCMd4kIbwMbqLRb3cs9KokXs
-#CY1z8Mfy11zKsQY2gfzz5ObEwJNA6zq/UfS/4a4wxTGJUam2cmFhOgs6Or/sJtxG
-#nGjhfBFMOGynRUdatY7ya+QZb/b6t6AC2WaSQ6cDOJ/1AavT8rStyc54veQhtzqR
-#1zNQuhDO9+uGV4unkM7arwj05qVbV33uEnkDv5lIeNs6zEHhX93zNCvmkvrqyR+X
-#/C+UJfRPjbs4zDGrr18KlQICo3PHh5g5eJFLqRoGVSPLoAwHZOqO6qWSSB2BZVBH
-#0m6O11ImC75VZ280JysnQq7TP1IrHNBPa29ecn+9Zxk0byRpWJCNstsouM78WCN3
-#GyDr4TKOZi7ztqPA2z8wyY6IY5vRyWTicr66nbLg+vbJAVhZ2S8kVXdWCmmHEZa/
-#CH39NhoSLUyGYmr3Bv921FSCUfN0TF6dIM/fbCQ0cB3d5K4kRD0r3fSD0gIsWiVp
-#g+BU/1UjsbWKoDYxMTzBCzuqiEAKi1G0yXiIfnQrPQWXervidsJ5zOgAFF6TiPpe
-#R9T5ffLQy2G8RaSlRT8Ccxb791mJvH6qOVjryMEe5I7Qag7TYmnXrMRrX2SJ5vZw
-#l/aLnG+1WAGIk8kM1OWk18dcTiJB6EbtvCOS0mzauk6eNgc4xvZsmyc4okEoRVlO
-#MuJPvSl59d5Nf9KUwutW/4QutYAIbmB/qF7siAyTRW+ezwBzaeP8VKJMuhldg+gd
-#9vcMKrIdYpWAaVaO9d/G4npq4bYDktVE7YTJU5uER1F0jTSsiPZ/h2KdEf0pPa3J
-#i30zrOxzofi0UExcNZWSl8UvNM+qu6PY37j22gJhPsuYJymSDH6ZryVZbqH3ahP7
-#IMFiJIXusec3AUGEF8Xax7shkKYcVBCxVco2KIkQJ9/VTeL8myNqeSxl9CH+PH4K
-#NGIgasXEcCnhuwxQBh0cFA/9Yi8MmT55im+Wt6C7GUR9i3HKfMl9e5wNDAuIsjRv
-#8mXTp0VteI1l0levy8PTyz+0LuDkYd7vNJ1U4s5bbeQcE30Z20xSSNvGQVTsnqhM
-#ra3nEDuSW+dLK5ixfUvNkR7QAYo4pX+dgsCoJk5v8HetjZj1HeZ3/HDwOicWp/Vl
-#m/m/EJ4k3DZJ7xcgv8c9bBYiXC1k5lg9vdbfqKf1VcM9rYihG8VnVAcY+mCjw58S
-#bXUmc9rnrOYWw89gyhO47Nh+tOjzb+boaFQld3IEemn3cqdsYmmV50/3+VdBuvac
-#keoHiRDMU+3oae3lZ5kKtbHy9JQXwC9xgcVEpKGiYcBthVn5Skz29aWVtrOT5y3t
-#iIgQobti00ExAg6jWWn1G2DUaLp09rp3PgiwUrFZpT1ob6wv2cGQK3acUysUcdDd
-#0qnKMwV68JWeJRF2PIX4r7tag26zLa+8pvS+MxTDQNby3JxYwWEm6BcveHKUNbP/
-#PR2LDHEABcDmTHJlzQIFJZxULdYF/Mg68hQy+wslFcaZVumLun+ezR3Bc7H4zAWX
-#h5t9VwRYi+kwkrrM1X1KVJFh0hjEbvf9W8OBmeVuooPrgCRynvGJPgX3iroUrVzO
-#4tMAk0dUpD5XUGe3SEqS/jOSjlfTJ+8e3ifZ6Y9t0X0uL+Tzt29SmNgwfdj9dpbe
-#sxT4LUgZ46Wu6flMp5LKgq4rf95ohtMcgNZh4K+wKzG9Lv0b7EdhmgAs13HLyYjD
-#N92P9LvcxEuolqcjp9AAlT34m+2YWPDfd80eCWlbcoJiqMybgw5ZCcR4aJhWoa0k
-#wRScSVw37wk3Uga2C2o3KwyO8GQ1rlNDhI5GMwu2DihegUTf1fzxI3UmhtB+r+mo
-#afbN+0IrlOLn5mpe7znLpQGbTpFYshgTbORtu039BgJGNmGyDinWC8aELGSwW8AP
-#tTN5jTkBiDmZh9Om9ohHoE4S92N5kOfPmVBSMWScFnBNK+9s5jjc1APe0ssNUy9t
-#QanIzBFBtGp8VKveBagAIIiFskhTUwprMhlBaNVOvhDNwiiZusen0elLFCeRYln0
-#/BBU2jE0bMDlJ8jMBBBtfD7iBJin88LzI3WNj3a9x0sSfRcqzgZR32o4UciuHWjA
-#ROjO5Z9aj53jDGTCevJZafLjGVpDU9g/0GGnopyB1yfudPvNk/TVrN89xOQuGMo6
-#yEpY6qzRXjosKRuqvTMBNBa3nwLddxq8nBPuIsJbExJ1v9DKFWxJhkXBHpErwukN
-#pm1HH6lnD2aDa15Y/S+/8MRDtjAlr0nouwuaOpCg6bdmRXqAldzBMC8X89FA9syS
-#Jf70lpdfJ5nxxANuH+/YUPi2bCA01V88JPF7CxlsZuVEmrmwqf0D8u1uD7d+oMyM
-#f3th4SmxWY+e0HNx0e/3Pv588FEfWT9Uulwn5GMgQPyQ+Z3AnggEkoDzVbASm5V5
-#FtRr4h9nkKVNhF5bw+/KlSWM83OyxGagukkZ3vN3rLXa7898JIHXJRnH/URk2zPt
-#kpy3f2rEOPvh+qfMhK/q+xmXZ62mJO+WhwAtsjWt+wwHi2bMzeQ7/bI/DV3o33Nl
-#n+Okv3UEWJ6Kw6gYiAhU5GCBxEkBYNBv8rg1QebdyyYAXSGnK7LSR8X/1ck+BqM4
-#FBTxmfVjMMAELMaWpSyOFi8vf9c4tYBQi1KFcD5ia+lyaM7HXloZWnl9JTCAaqhb
-#IOhcQycZ1osEqQ6Gkw7BacEgJ5cu6234oAMicTtalVuWH5GWK4QqudccjXfxX8Ns
-#vijPzLb3MjoDFhcOu2P4e95VHLb0+osibvwYFR2ucjmnzOX07/EV3/ZtEHTTpXwp
-#KBa1fclPPUCAJwWO/6A61zyx1iMKkg6P34vlB9AnKpE/w6wPx0AzsqgtO6fcfHhW
-#BhC+3f0z3uALWr2Bz/azlgonImTJcE7jv6HOgHboeIN5gXeJ0uLpIsUT70DD8Dzt
-#QwpuVuJBxunzXScYk/1h2xYdDHesCzRk8oAgJBXyAnV+AOgnpcaKTfqvpAm6ndqr
-#WXmYcTtmZ841qWBL4rqlivgsiciS/obifiuePzVOODgOrDGxIPHdlWG0PJj+LFYO
-#Z3fnDiMLYLua6LdxNA9Sej+jE7CV79gjtuU5ZsBegAVxfLTeuTJ+rsc2yRUjoIET
-#FsoaIALTK50M13EpA4lfcRDKEn+TuttQ5kxFfk7NCMcs2zyw966hTN6ox3C+n1kg
-#pCio2bq+8I/GteBu/JM+XRl4l+/+zwQa2OvUqY8pq9XNc9Ehr7sWurEiaLR65Vh1
-#urScrkHbT3zHP4DuEeOiFg87p05HHHJ6ekPDgN/9qBjLzu6RHlsFGbOg/SMBZSPf
-#BxsmEx+cIqO2n2wbzhgjBgpdUX3KJWOLoW1zLuBxfBUPPy6QrvWCOi4SoewxAojH
-#uDlAd8vKpWcxRvUuXtfFd+xdD1m7gG191ENhtdZRb5oKXG4cIXMdw7uKgQx+81qK
-#51V8ajpjSK0C24xTGNyjg5GAAGIDVguYUv67h7338oCcya3asDtOi3xih/6NuP5m
-#2xRj8rRXSYx4O+f02Q5wdMUbeQHMIVsKeiFxQr0m7HqjSDmZPeUKUJezwhObEhX5
-#UbH8VpoLHJ4devIg/g4sdidcFtUa1rClaWSQFg7lPz7X+kH11BLYlDM/MHxk7J51
-#WaA+S2mJtwSyuStxH0z1OfCaih3lHGoJ6kTKlhgD3b0vliznEOloQ55F9xMiaI90
-#UpaSNq+RJmmtXLZleaxk34oRwGGz32XvraiE7ywX1hDWGligvwKAjbwSWjshXhOW
-#fBjaZcKHrmg9LkQ0iK7uVJV2zk73h6f14DKE3L/DVYHxS0TeS5iGQN2aP71UZXg5
-#chUYhYV7iGAnWf1ci/JJYT8uEk32Li1z3+HUuh2Y2ss+3pW5iQ1u4htWWR3I/zpJ
-#lHTsADCh5LrWHn0cZaQpLH34Ji4y5etSgcIpzaEh4Y76lkGHzj0SJXGfdkDJ3E6c
-#wB31zeWoUndncemufFmHD8X08RZIPCB/OhqzomZQWsQDN8DNWo2RAdN6IBQOJOPr
-#wud4njUC0BNV8Wedqq/7IJE9IKlAsj0QURW+DyATqYsc6ItEnGSaCtY3knuSksSL
-#23f25hxK9THitY+EJMG4HxRr2b3qd1zhEohqrhemlwnSOGF/v/kr42j4lRLqFDT4
-#wcbYhS1mBsyWKWhXx+BWgiYToBoVHv+P+FWbNDy0C6T4AVG03Pb/X9b6pqvp9liy
-#hva+mvULL3fUe1WYhfR2hgZr219Xi1tVrYLPHoYK932qrJ/Xu6pltooVq/91/VDx
-#zJa1Ir/BsW0rDNwtM/LJ77oBGY46Ra6DZygaeIchLPeFj6pnE9pyC1jmdCZzBrye
-#aFazn0cm4dIcyA/0I8hxMI6qyBqozEVz7zC7yb+F2OEVHi9FXkRtja/S1+oRQFqN
-#js71Byd6qzdXa5e0+vwrbJOqx84TKHvh6fZbg4rN9QAAAAAAAAAAAAAAAAAAAAAA
-#AAAAAAAAAAAAAAAFDBMXHiQqLw==
-#-----END ML-DSA-87 SIGNATURE-----
-#-----BEGIN SIGNATURE-----
-#MIGHAkEd0t95InfZjfJanK9XUq3GNjnSnwL5hjCIuj7h4lfogJf2Abepx86n/87e
-#LzoRiVY5rKdgGkZeCV7fqX0P5PyvuwJCAOUvfCDkTGWAYb337e05D+3JNCnrLIBd
-#AGY4KyKLW2i8xH8g0DV7BcEDYwxIW6B4bRU0/+nesn0C3qHKsxlw4jbJ
-#-----END SIGNATURE-----

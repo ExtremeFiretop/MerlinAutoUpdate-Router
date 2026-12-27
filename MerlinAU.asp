@@ -304,7 +304,7 @@ input[value="Uninstall"] {
 <script language="JavaScript" type="text/javascript">
 
 /**----------------------------**/
-/** Last Modified: 2026-Sep-25 **/
+/** Last Modified: 2026-Dec-27 **/
 /**----------------------------**/
 
 // Separate variables for shared and AJAX settings //
@@ -341,7 +341,8 @@ var externalCheckID = 0x00;
 var externalCheckOK = true;
 var externalCheckMsg = '';
 var defaultFWUpdateZIPdirPath = '/home/root';
-var isEMailConfigEnabledInAMTM = false;
+var emailConfigSource = '';
+var isEMailConfigReady = null;
 var scriptAutoUpdateCronSchedHR = 'TBD';
 var fwAutoUpdateCheckCronSchedHR = 'TBD';
 var isScriptUpdateAvailable = 'TBD';
@@ -1811,6 +1812,35 @@ function SetUpEmailNotificationFields()
     let emailFormat = document.getElementById('emailFormat');
     let secondaryEmail = document.getElementById('secondaryEmail');
     let emailNotificationsEnabled = document.getElementById('emailNotificationsEnabled');
+    let emailSourceText = document.getElementById('emailSourceText');
+    let profileReady = isEMailConfigReady;
+
+    // An older helper reports readiness without identifying the source. //
+    if (profileReady === null && typeof isEMailConfigEnabledInAMTM === 'boolean')
+    {
+        profileReady = isEMailConfigEnabledInAMTM;
+    }
+
+    // The profile can be ready even when notifications are disabled. //
+    if (emailSourceText && profileReady !== null)
+    {
+        emailSourceText.textContent = 'Source: ' + (emailConfigSource || 'unknown');
+
+        if (profileReady)
+        {
+            SetStatusForGUI('emailProfileStatus', 'READY');
+        }
+        else
+        {
+            SetStatusForGUI('emailProfileStatus', 'NOT_READY');
+        }
+    }
+
+    // A helper refresh after Save must not restore the old form values. //
+    if (isFormSubmitting)
+    {
+        return;
+    }
 
     if (emailFormat)
     { emailFormat.value = custom_settings.FW_New_Update_EMail_FormatType || 'HTML'; }
@@ -1828,7 +1858,7 @@ function SetUpEmailNotificationFields()
 
     if (emailNotificationsEnabled && emailFormat && secondaryEmail)
     {
-        if (isEMailConfigEnabledInAMTM &&
+        if (profileReady &&
             custom_settings.hasOwnProperty('FW_New_Update_EMail_Notification'))
         {
             emailNotificationsEnabled.disabled = false;
@@ -1856,7 +1886,10 @@ const loginPswdUnverifiedH = 'Status:<br>Password is <b>not</b> verified.</br>';
 const loginPswdInvalidHint = 'Status:<br>Login attempt FAILED.</br>Password is <b>INVALID</b>.';
 const loginPswdInvalidMsge = 'Login attempt FAILED. The password string is INVALID.\nPlease correct value and try again.';
 
-const emailNotifyHint = 'The Email Notifications option requires the AMTM email configuration settings to be enabled and set up.';
+const emailNotifyHint =
+    'Use <b>ad</b> then <b>es</b> in the MerlinAU SSH menu to configure ' +
+    'or test email. A native profile takes priority over existing amtm settings. ' +
+    'Ready means the settings loaded. Send a test email to confirm delivery.';
 
 const autoBackupsHint = 'The Automatic Backups option requires the BACKUPMON script to be installed on the router.';
 
@@ -2505,6 +2538,12 @@ function SetStatusForGUI (elementId, statusValue)
         {
             case 'ENABLED':
                 element.innerHTML = InvGRNct + "Enabled" + InvCLEAR;
+                break;
+            case 'READY':
+                element.innerHTML = InvGRNct + "Ready" + InvCLEAR;
+                break;
+            case 'NOT_READY':
+                element.innerHTML = InvREDct + "Not ready" + InvCLEAR;
                 break;
             case 'APPROVED':
                 element.innerHTML = InvGRNct + "Approved" + InvCLEAR;
@@ -3708,13 +3747,19 @@ function initializeCollapsibleSections()
          onclick="ShowHintMsg(this);">Enable F/W Update Email Notifications</a>
       </label>
    </td>
-   <td><input type="checkbox" id="emailNotificationsEnabled" name="emailNotificationsEnabled"
-       onclick="ToggleEmailDependents(this.checked);"/></td>
+   <td>
+      <input type="checkbox" id="emailNotificationsEnabled" name="emailNotificationsEnabled"
+             disabled="disabled" onclick="ToggleEmailDependents(this.checked);" />
+      <span style="vertical-align:bottom; margin-left:15px; font-size:12px; font-weight:bolder;">
+         <span id="emailSourceText">Checking email settings...</span>
+         <span id="emailProfileStatus"></span>
+      </span>
+   </td>
 </tr>
 <tr>
    <td style="text-align: left;"><label for="emailFormat">Email Notification Format</label></td>
    <td>
-      <select id="emailFormat" name="emailFormat" style="width: 21%;">
+      <select id="emailFormat" name="emailFormat" style="width: 21%;" disabled="disabled">
          <option value="HTML">HTML</option>
          <option value="PlainText">Plain Text</option>
       </select>
@@ -3722,7 +3767,8 @@ function initializeCollapsibleSections()
 </tr>
 <tr>
    <td style="text-align: left;"><label for="secondaryEmail">Secondary Email for Notifications</label></td>
-   <td><input type="email" id="secondaryEmail" name="secondaryEmail" style="width: 275px;" /></td>
+   <td><input type="email" id="secondaryEmail" name="secondaryEmail"
+              style="width: 275px;" disabled="disabled" /></td>
 </tr>
 </table>
 <div style="text-align: center; margin-top: 10px;">
@@ -3737,112 +3783,3 @@ function initializeCollapsibleSections()
 <div id="footer"></div>
 </body>
 </html>
-<!-- Signed: 2026-12-22 14:20:41 UTC -->
-<!--
-#-----BEGIN ML-DSA-87 SIGNATURE-----
-#NraZekTSZDOTWZ3FAWS5tcBcKEcYEAGdFezB1LiWwvrFP13M80hvGORPp+D8F/KO
-#S1Hq3lx0Hp3Uum/r9PlF4FJgbW/ims+JJZ5T1Mva+LGgg630t96QYGQoo+jKGEni
-#+fkr8f2/6B8a2LQ3eVsZ//zSyG9jB1+g9yHE6tCd6lwpeggCd1GmJRel0/ons6v2
-#ooCCRjMiGYmWypkZtqj6qPhXvRHKtDDekfKuEsNSXkecMcsYnD2gno2szL8GvJ9i
-#hJv3M02iwp4R4Q4maa9VGRCO2/G/H8wufDZcphq+MfRCFuzH2PQvt14TXLU7iRd7
-#oYV42kGHmDbW+rpOXgPk1mHrvMwaua2VhxndxSil/Bp6KdZXP5/OR5g47fcsTGb+
-#E68bWAQapze58RVsQa/Zi7gOmJfPtq1llGn9p6xUOMM+FBJ/c91ZqWvRZ8d/JQj2
-#b985BFPAY0T1+B9tvohgG/HpNduTPkwALAAvPfeVEw1KR9h4m1pmgLj05dRs1t2E
-#pdtJ4m9gBN4IFE6L2TY+fCpmEed6Qs3/zFowBMRceibE2mPSQRnBWhouEzKTxEyU
-#8tw8xhy6fHpxMwenaTg4xjaleSBVlrxmIsd0YUGTCy82UwTsXDTZ33RUVX/J4+wP
-#DkXX7/syHPdcx0s+Bvl+7vz/NZHgWupa0kPWnE5eLLIOPyONAght4k6WS0+DHeGa
-#nXeIkGef4/7l9DgsEHWOSdAHngpfge+YyBRJJuyFPj/hneIc4HagSbntDz0/aHJd
-#pjewNGHZILGtfNPgJ1VpUHsx3wJLXEtqtHv+ku61T5aOmO88Ql9gmG+23oZGF2UZ
-#9XmHehWUMRpPI2llqfS49buEVfeKU9ztPgwjixnBrF+qB/ZuN1ZGx1rAqPMJzoac
-#+f01Iup94SGD0oMBPVQmPC/E+BSwOw5N2UuN6qThSdCrIia1+Tlr1Da/nF7krX4v
-#cUNfsRV3ANKWKeTXM2u8Nsqff7fIqrJxJDBhhbwuQ0hzBznSwEE73Aa8LZ1CeWdb
-#vWrlAqU5dFozNHYBeK9+fzSXgdvX9+N/QMTbrZAnxuJgeQ+Tf9avDCPoL6YMw7pa
-#4KS6nrHIkRfludyMMdrfDhx9zQZrUyg0Ed2Uc/YBWoI2poAE7G44pf7KS+l7KJtm
-#eCdW5Mn41IdqAjyxXW/2hnyo2yYkKVE1NUe83jq3hapxl8ax7kJlwt3u1T4+SeEf
-#RPioQwcvrHrslRWxLSieORPyWNRUIWcK9HKXg4nkjaOHaXZdQlBdfhO8UjQRhbMx
-#HYTOBr59mg9M/5g0rhAntmSJdka2MdxQGHWA5A9pok4SzRJg3V7J24oBksEWs8ec
-#KfuQBM6u3IQWpmnc26JlQtdGusKoraI0pTSuZPGiDAtDQH+9RZXgfLZhnVcKuM/R
-#0nQxca0OLV6YT9r13OvQIvc/R0Eb86p8y6geJ9ljkDk1WN6ZJA3vNU4yRmS1hTvi
-#zR2H+gG/XdFdGK2nELia/SKEyTkyNNZYDyR7z4UpXTp89cGD36bqPJ11l/Xkack6
-#Q1uOaANhVO/aYRJ+4asXjypTRBoLjhJ3DS4tbx5mH/Da8ZNceGrXY7SDhWMwQ18S
-#iji7tV2wuWmrAhfBAv5Xv7yYUtWuHvEMTOlcjcciMaAJBK0YuwCTwxov3/1GP9Do
-#vOYuKbsGv+yupLxBc4zk2ajL5Bb/pW3nC5aY+vzKEkcb7c32k2yPk2ZZzkDSeBL3
-#AmRodS5pE8gdqdMi0XlUnB8RJfwbohaqYXLTy0L5Ds+yF6zwo6bKlFqbUlM6uFCX
-#wjwHNKJuG2VvEiN4nrIWbHVhLOyGRSXuLwpN2zT2AIMRXTsCq0LiipcwEcP+lZcm
-#LO4T2NbUOTBepdNc8YEB9Eghl6hgYjbQEm/nciMX1p099QIkXj0dGjBHzOjJI6TP
-#Lv8xkCxGArdKP9wM73x3aBi6WRPbdy74IEpzhRilpi25sNmd5Y10TWZQkttCv4YH
-#4hX3mkMJi5kFHYoG7x5HZQIowaVhNR4SLn7DOvGdgV9+s2pDgqlvnPpkl5eD/HMz
-#Pcn+F1/Xk4awy0GhXE7L4mZ8o/hTidRlYdz6SABogYORsmO/32mAAubJVa6jy/4z
-#JszzBTr8REBTQTH5e8SFagPnzSjf05z66Dg0sWu+F9bBF7ynPemh9+UU/xBYHGH0
-#o4iBUFQspQWwwzycdn7HbV90kav3NmzOMURQBb39UGute0Z3DZQhxl6QkfpzWEZF
-#/Ef2BGpGNWkVML9sFP0eR/plDd+7y2ZNwThLddtbe8a//CKUaXJnxV5lN0ng2lol
-#BSGdO3oWySDROB6O+eioRzoPgYLN8jZKwixQf1OKF71rFCCoSIaKJCKQu2U0y9Pe
-#OtrT+2fcCO9qLEY0Js0j+G9lRTkIWmqle75GiHmKP+FZ7JlLyCCjx+dylSWMBBgQ
-#D3H2QbVzInE68gLVNximrCx2mGplZDSdNT6yGcE871N9XbVER0xFzeknTTMDJM8G
-#KxURsm6shb1Bx61bfWShJoyqgSwWVNvd7KktZ9/sF8bqpi1pQ7SDyStLc4FgbpuK
-#1eoZ2xuCOUrpWjZC8adpf1Re8bfAEMNbTyedKMZaPbLM2rC5tZXj7TMYM8UdYo0T
-#pDYcHs4bsOZZGh3wQ1TDj8atWME+CDfzjZ1EvPXSWP0wmU+fVhMzJ9ykp/aTI3Yv
-#2TMfH5JAH7YB4OKE3loYwJsoLUOTJ202QI0GOIB4LJyqNWudOnghsIurq73AG+un
-#ZflCvhWFH76h6ZQ55VV12nXKGhol1vTAQDhgrc0lZYnBp5uy3tR4KvYGxLdoH2RN
-#G5gHBmbBiVxt2XW+sVhVqKtpU0O4nn92WB3+xiYrMDaDl+ftlQXkEJ4wE9pwDcQ0
-#81RzWOeoG997Az93qMgMzpV2iNaryh8k7p8oAyw2luxmEMS1xI5KDfyy4jpcKnSP
-#JpWHG2vnR19Sq6NgPXA9qYWHQTsSHeNwlcQt8qYGdcjWhbw/pM539O7Of7Maf0hG
-#6rhUCBREHvmpXYpszC6C2sgAxLDdu7TsoDnLpDypMvbgVjA/E0XKXIM6MlYX/Skv
-#UYCk1pch5xlKj+B/NeyACq/yzjWErDpZeYVdftGqcNB2rtc5fxlj9bKIQvebGJr8
-#HSFGgPUPlT4++mO716ATPhspuq1Og8cQcr9LNz2HpHxk6iRoF9LLfNo5JQj9SSCy
-#DNtrqZnOUvHxlrb1ZK36JE7LpG8ng2h46i2LuNSQZr89xbV1H0hlQp7mmkP1tlhn
-#MxBaTd+qhCUNjSqLS5aojvfHFtAtTtGtp0DG+gwWmRX1sbL8AlPwif2u0QFht/KT
-#d1X+cccGc20NXiVEpT76+FzaIpH8J4FeiXqHJnezBSqipc4/anu56nkBMv3o/n6+
-#KLa/5zS0GHwrzrwuQ8/JObywxMzN0TonzK6S8Dl/7eBWRxeEQDbhS/Jy1gssAlVA
-#uWDVoF7PcGzkg77GYQKbUDCp50S48hX22/2jq+r/avKCsIHX+51bWh2RFfiQin2T
-#9KHwOuL+VmAyMApta9s9AYVfALCrQ36tX4K+0pgwhThmPRdz5JDyzYLlwnivr4Fo
-#qeDoClSsni4RLBEYePFhz4LumWv+ILqTYXjX4HRUJcgSg3xx/twvI3HdCwEIbNCs
-#XKXt/SSRzssG/fV/tU05KW7jyLpB+0A+2zci/yQ/Rm5seKuMndfeBzI750aUeQy+
-#A4LNnLRdFDZLjyrKbqLgh2k5+lChk5f/C7l8pu9rJj0LOkHVntefZAOyo/5tfd7b
-#tnCzg5kLjCpI34zYu5eNbGz9hsqin5VaxBEOmCaErKLuPe0HXFELL4rId+STAAEv
-#ChIy9rwf/sX0BUFfXWIpYoTBldy1mMyfY37oN3CcZmcApyhgsmz45IjO9N0TRqwQ
-#o4qZu+xKvXZ+e1xuug7UyJGTCnFckBI7tL+Ta/FUHoZ+yVr0hJPFpFLyO5nc5S3M
-#AUXEf4b+dTQ2rOiQBvdwanp+1Z0BY76xaBeK7h6rnLgJ+sIpYCj86tOWUiSm7Ybb
-#/l2rFN+G6JwgPT8NksDvNy/LNEPTg3mUBBmGyi2OPvNwcNkR14Ky7AwPqtVm0Tyw
-#DUy+zlJUD1VXMFcTuuFcesYkFKo8KE4EBzKgHgmCrtYOBpeQ6wxL/XR/oFI/AYa4
-#BYzkUftmx8sABC98DLOp+hA7ND+Cmx/4qRcXWBHMGS+XROKWO39KyTCwOXjooBWN
-#t7DeGi6QN2r1pA1skKAexeTVviCnBvO8v8K+ONjYb5vdF53kNUuYT2UPZw3cHxO9
-#lAP1+efNdbkN4EaY3fCcHKFzZSkkr0VUcFUgdk2vCh8Jtg4pw8/Y+hnhV7tk0frE
-#o69FQvnfpXGlrhEw+maSlFKJGt57F5ow5B/GExzxxCbzlLzSzmNr+Q+AKUUn67hi
-#VhFrSXFxFFtWKnVXXOtxnacJHOlNVBSVGlsUFDz1d4vHDM+lXJigCsrG/84J3zhW
-#1Tp4VAHlDkVJink9g6BcgC1m9LPrpshLNJPiC68PpP0/pz9+nMYv4V/l4hK3d7lV
-#drX1S16gAfCXKoS9BYV5fmCtm08HHxeZSetFFgzgn9kuUKDo3SNM8A6qEFhQHhOm
-#Uhthb3jtDwf8glO1rW0tnAlnBpXfYRXRAugbNL0Np9kavEd/2TXWbvqrA/WVYcEY
-#oyA2wXFI5g6I75Q/UzFtvFghZOLBYSIqEViQaBfODhyyiT5UpF2V2KUeEo9dsZaE
-#MNCWXN3xdf4Lx7ooM1VxRl1Ua5ii2NTMRVSsWrEFhjKmFFNDNdOmhmBancNQT4Kl
-#sNldPCIH7rwKCiEFyhdWJdusZKbKcWyC4Mr77Q5P0LPI1q2G3E0dCKV1MRT/S/uO
-#g0QUfciK3BCgE6ePdI2nrJZm1g8ZvC9eQu9602z0ib44RFku+6y5hCCPv3179sjN
-#KEQOqi4QU/wiUGoDKZRZQsUWT8BRkS2QIDeLIqpp+W05x4/0+fCv1u+lOXeYLKCv
-#dTyWlxuX7rl6G+w5++TTgRlMvACRl8iDgIRRwVebd6zZ4tiH0R1uekx1Rrfg5QJF
-#JR+ThUJAfwCvE7KPpMSAjCT+029H6gk8B4ONNnMPT+e8PoSm8PJbU4Vv6LabSMSG
-#iPgnF6jM1ZmtgojAIRjE0DS18BgoUSBuHO5A/LW47XtQ9m1ZGds6d3U5yJBFGEp1
-#TuSnOiU66BXJhPHSCG1ReAa6UKASOe3zVAheDcolq2CMfGOU/sNPa+l2zJ9lFM8v
-#Wh46DqbAxRpF5roqISmcNHNX6ppFgNt7CmmE3srE6GeJZBTPX1yODek3aHVIXU3N
-#uajhFSVMAOo/i+kP5j7TfYu+6D3tteOmsTbNNoh0K6cOac+tabYP7ydB0/LXwOd6
-#8m/SJAhA8P1sYOqMQFd29mn36Fne88g+ZGhf6Dr7Zvejsc3MSL2n+FdyhAmLqOrl
-#ZbV4ccJZqZvlJSrpTmkrPtUkhwfP0JvEnCXEZf+5LqTbwKuiokUt8A4gbDcsKrnq
-#isvdTZbDLRjXxvBsF6rnZeMwW7JDWtsD+5CRavRIHdh61jwnCgVdP0naU8EgN/gK
-#uZXeoxhlGrbqWAjg+hn177c4ZEErJiYgINpkcFsAPvAUYlAVVJGTVyxOtzGy9ye/
-#2wowv8WJDl+x4lGDBcFGmjVR2sBhVlKpgaiXpduSwsBCKuNrlGH0j/0UnmeGM6cj
-#NYZ89ij84l+vlHrhhvtgKJ3QPGXTaaV+T5b1PHTJrJElgERn6RQsOZPszBuNaS/K
-#26Bqm+QP3yzTouXEsCOZ6G4kfspI0Nck0S0WrnYYL+MyhDpnxGvA2SueRCJhZ/M/
-#xXb/DuYMog2RyFWuvdo/WA0hcJ0oJXGkAK9SzjsuOzfpXAQ77V3b6yEhrOhhmyZ+
-#DyNeIiPez7+pV0VBj66JedLXCbjchI0kdHdyjD/pYqyvmTBDYeqDo3+/xWtdaY0r
-#liO9D9P2f58tXb9nnj89VKC6LppZKuShinZBBGkliFXLTs1sysyW/1CYY2ZUjiEX
-#sM7mmQnIRT41iz+vAZVXx9KBBDBkQjGzyXC9oHYV13w8bpaY1f0DBzE8TdPc9QEu
-#Oj6So/IHOc7pAwghNz1XhYmOlNs1jqq3DR9OUW+qAREcnMPfAAAAAAAAAAAAAAAA
-#AAAAAAAAAAAAAAAGDhUZJCguNA==
-#-----END ML-DSA-87 SIGNATURE-----
--->
-<!--
-#-----BEGIN SIGNATURE-----
-#MIGHAkERs1oLzzQyy0v9ill6k2sIZaF4nB6I7EiMnxoGj1TUw2J4GKw+qsIDxsB3
-#w7NKgHHl3JPR1TcxlGXoS1A2HCvD9QJCAdFjUTims4jb8NmmtOX2VDSO5VxvYD4w
-#ZmRlR2p3/qcvLRzHzg5K0gtw43MrhGFpDpC+de8St++rgLigI7IKaH3I
-#-----END SIGNATURE-----
--->

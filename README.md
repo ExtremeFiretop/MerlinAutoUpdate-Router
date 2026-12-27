@@ -1,7 +1,7 @@
 # MerlinAU - AsusWRT-Merlin Firmware Auto Updater
 
-## v1.7.6
-## 2026-Dec-22
+## v1.7.7
+## 2026-Dec-27
 
 ## WebUI:
 <img width="775" height="1640" alt="image" src="https://github.com/user-attachments/assets/846f889b-b39f-4ffe-a37a-8892ad9b2f7f" />
@@ -163,7 +163,7 @@ See:
 - Functions to check and manage available memory for firmware update operations.
 - Compatible with ROG and non-ROG routers; select ROG or Pure Build for ROG routers.
 - Backup the new firmware version to the USB drive. (If USB is selected for storage)
-- Email notifications if you configured email options in AMTM. (With format selection in the advanced options)
+- [Email notifications](#email-notifications) via native SMTP or existing amtm settings.
 - Automatic backup with BACKUPMON if installed.
 - Allow or Block Alpha/Beta upgrades to Production versions of the same cycle.
   (388.6.alpha1 or 388.6.beta1 --> 388.6.0)
@@ -175,28 +175,49 @@ See:
 - Menu switch to keep Tailscale or ZeroTier VPN access active while flashing over SSH in the advanced menu.
 
 ## Installation
-Before using MerlinAU, ensure the following prerequisites are met:
 
-An ASUS router running Asuswrt-Merlin firmware.
-Access to the router's command line interface (SSH or Telnet).
-A working internet connection on the router.
+> [!IMPORTANT]
+> On December 26, 2026, [TLC announced the discontinuation of amtm](https://www.snbforums.com/threads/amtm-and-diversion-are-permanently-offline-fresh-installs-are-no-longer-possible.98501/).
+>
+> MerlinAU remains independently maintained and can be installed directly from GitHub without amtm.
+>
+> Existing MerlinAU installations do not require reinstallation.
+> If you use amtm for email, keep its settings until you have saved and tested
+> a [MerlinAU email profile](#email-notifications).
 
-To install MerlinAutoUpdate, follow these steps:
+### Prerequisites
 
-Enable SSH on your router if not already enabled.
-Use your preferred SSH client to connect to the router.
+- A supported ASUS router running Asuswrt-Merlin or GNUton firmware.
+- SSH access to the router.
+- A working internet connection on the router.
 
-*MerlinAU is now available through AMTM!*
-1. Simply connect to the router via SSH and type: "amtm" to load AMTM
-2. Select option (i) to view the list of available applications.
-3. MerlinAU is option (8) from AMTM.
+### Manual Installation
 
-*Manual Installation*
-1. To Download the script to your router, Copy and paste:
-```bash
+Connect to your router via SSH and run the following commands to
+download and install the latest stable release of MerlinAU.
+
+```sh
 curl -fL --retry 3 "https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router/releases/latest/download/MerlinAU-install.sh" -o "/jffs/scripts/MerlinAU.sh" && chmod +x "/jffs/scripts/MerlinAU.sh" && sh /jffs/scripts/MerlinAU.sh install
 ```
-- The script is now ready for use!
+
+The MerlinAU menu will open once installation is complete.
+
+On **v1.7.7 or later**, reconnect via SSH and use this shortcut to reopen the menu.
+
+```sh
+merlinau
+```
+
+> [!NOTE]
+> The `merlinau` shortcut takes effect in a new SSH session.
+> You do not need to reboot the router.
+
+You can also run the script directly in any SSH session. This works on
+earlier versions and when the shortcut is unavailable.
+
+```sh
+/jffs/scripts/MerlinAU.sh
+```
 
 ### Aggregate Download Counts and Privacy
 Stable MerlinAU releases use separate GitHub Release assets for fresh installs and script updates. This way, GitHub's native download counter can provide aggregate install/update activity without adding a third-party gateway, cookies, installation ID, or telemetry.
@@ -206,9 +227,10 @@ The counters represent **download events, not unique users or routers**. Reinsta
 
 The script can be run using the below options:
 
-- To update the firmware: (Run from Root of SSH location)
-  ```bash
-  /./jffs/scripts/MerlinAU.sh
+- On v1.7.7 or later, open the MerlinAU menu to update the firmware.
+  ```sh
+  merlinau
+  ```
 
 - Check desired cru (cron) schedule has been created:
   ```bash
@@ -219,6 +241,31 @@ The script can be run using the below options:
   0 0 * * 0 sh /jffs/scripts/MerlinAU.sh run_now
 
 - (Cron calculator here: https://crontab.guru/)
+
+### Email notifications
+
+1. Connect via SSH and run `merlinau` or `sh /jffs/scripts/MerlinAU.sh`.
+   Select `ad` (Advanced Options), then `es` (Configure Email Settings).
+2. Select `1` to create or edit a MerlinAU profile. Enter your provider's SMTP
+   hostname, protocol, port and username. Use `smtp` for STARTTLS (usually
+   port 587) or `smtps` for implicit TLS (usually port 465). Option `3` lists
+   common server settings.
+3. Enter the sender and recipient details, an optional router name and the
+   account or app password. Confirm the settings to save the profile.
+
+After making changes over SSH, reload the WebUI. In **Configuration**,
+look beside the email checkbox for the source (`native`, `amtm` or `none`).
+**Ready** means MerlinAU loaded the settings. Use option `2` to confirm
+delivery. The WebUI lets you enable notifications, choose HTML or plain text
+and set a secondary address. Change the SMTP account over SSH.
+
+**Existing amtm users** can continue using their settings or select `4` in
+Email Settings to import a copy, including the password. Confirm the import
+and send a test email with `2`. MerlinAU keeps its own notification, format
+and CC preferences. A saved `native` profile takes priority. If it shows
+**Not ready**, use `1` to correct the settings. Option `5` removes only the
+MerlinAU profile and restores `amtm` if its settings are still valid.
+
 ## Contribution
 - Before contributing, please review the [Contributing Guidelines](CONTRIBUTING.md).
 - Please also review the [Code of Conduct](CODE_OF_CONDUCT.md).
