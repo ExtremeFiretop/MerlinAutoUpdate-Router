@@ -175,28 +175,36 @@ See:
 - Menu switch to keep Tailscale or ZeroTier VPN access active while flashing over SSH in the advanced menu.
 
 ## Installation
-Before using MerlinAU, ensure the following prerequisites are met:
 
-An ASUS router running Asuswrt-Merlin firmware.
-Access to the router's command line interface (SSH or Telnet).
-A working internet connection on the router.
+> [!IMPORTANT]
+> On December 26, 2026, [TLC announced the discontinuation of amtm](https://www.snbforums.com/threads/amtm-and-diversion-are-permanently-offline-fresh-installs-are-no-longer-possible.98501/).
+>
+> MerlinAU remains independently maintained and can be installed directly from GitHub without amtm.
+>
+> Existing MerlinAU installations do not require reinstallation.
+> Users relying on email notifications should retain their existing amtm email configuration.
 
-To install MerlinAutoUpdate, follow these steps:
+### Prerequisites
 
-Enable SSH on your router if not already enabled.
-Use your preferred SSH client to connect to the router.
+- A supported ASUS router running Asuswrt-Merlin or GNUton firmware.
+- SSH access to the router.
+- A working internet connection on the router.
 
-*MerlinAU is now available through AMTM!*
-1. Simply connect to the router via SSH and type: "amtm" to load AMTM
-2. Select option (i) to view the list of available applications.
-3. MerlinAU is option (8) from AMTM.
+### Manual Installation
 
-*Manual Installation*
-1. To Download the script to your router, Copy and paste:
-```bash
+Connect to your router via SSH and run the following commands to
+download and install the latest stable release of MerlinAU.
+
+```sh
 curl -fL --retry 3 "https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router/releases/latest/download/MerlinAU-install.sh" -o "/jffs/scripts/MerlinAU.sh" && chmod +x "/jffs/scripts/MerlinAU.sh" && sh /jffs/scripts/MerlinAU.sh install
 ```
-- The script is now ready for use!
+
+The MerlinAU menu will open once installation is complete.
+To access MerlinAU again at any time, connect via SSH and run:
+
+```sh
+/jffs/scripts/MerlinAU.sh
+```
 
 ### Aggregate Download Counts and Privacy
 Stable MerlinAU releases use separate GitHub Release assets for fresh installs and script updates. This way, GitHub's native download counter can provide aggregate install/update activity without adding a third-party gateway, cookies, installation ID, or telemetry.
