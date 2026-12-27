@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.7
-readonly SCRIPT_VERSTAG="26122715"
+readonly SCRIPT_VERSTAG="26122716"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -4375,19 +4375,13 @@ _GetLatestFWUpdateVersionFromRouter_()
 _Check_PostReboot_FWUpdate_Setup_()
 {
    local fwInstalledVersion  savedInstalledVersion  savedNewUpdateVersion
+   local emailHookPresent=false
 
    if [ ! -s "$saveEMailInfoMsg" ]
    then return 1
    fi
 
-   # Check whether the post-reboot notification is already scheduled. #
-   if [ "$sendEMailNotificationsFlag" = "ENABLED" ] && \
-      _LoadEMailConfig_ 0 && \
-      grep -qE "$POST_UPDATE_EMAIL_SCRIPT_JOB" "$hookScriptFPath"
-   then
-       return 0
-   fi
-
+   # Record the firmware result even if email is temporarily unavailable. #
    fwInstalledVersion="$(_GetCurrentFWInstalledLongVersion_)"
    #-----------------------------------------------------------#
    # Remove "_rog" or "_tuf" or -gHASHVALUES suffix to avoid 
@@ -4405,11 +4399,32 @@ _Check_PostReboot_FWUpdate_Setup_()
        Update_Custom_Settings FW_New_Update_Notification_Vers TBD
        Update_Custom_Settings FW_New_Update_Expected_Run_Date TBD
    fi
-   rm -f "$saveEMailInfoMsg"
 
    if [ "$(Get_Custom_Setting CheckChangeLog)" = "ENABLED" ]
    then
       Update_Custom_Settings "FW_New_Update_Changelog_Approval" "TBD"
+   fi
+
+   if [ -f "$hookScriptFPath" ] && \
+      grep -qE "$POST_UPDATE_EMAIL_SCRIPT_JOB" "$hookScriptFPath"
+   then
+       emailHookPresent=true
+   fi
+
+   # Keep a complete notification until delivery succeeds. #
+   if [ "$sendEMailNotificationsFlag" != "ENABLED" ] || \
+      [ -z "$savedInstalledVersion" ] || [ -z "$savedNewUpdateVersion" ]
+   then
+       rm -f "$saveEMailInfoMsg"
+       if "$emailHookPresent"
+       then
+           _DelPostUpdateEmailNotifyScriptHook_
+       fi
+   elif ! "$emailHookPresent"
+   then
+       # services-start may have already passed the missing job this boot. #
+       _AddPostUpdateEmailNotifyScriptHook_
+       sh "$ScriptFilePath" postUpdateEmail &
    fi
 }
 
@@ -4437,9 +4452,8 @@ _Do_PostReboot_FWUpdate_Setup_()
       echo "FW_NewUpdateVersion=$fwNewUpdateVersion"
    } > "$saveEMailInfoMsg"
 
-   # Schedule the notification only when an email profile is ready. #
-   if [ "$sendEMailNotificationsFlag" != "ENABLED" ] || \
-      ! _LoadEMailConfig_ 0
+   # The sender loads the email profile after the router starts. #
+   if [ "$sendEMailNotificationsFlag" != "ENABLED" ]
    then
        return 1
    fi
@@ -5357,6 +5371,12 @@ _AddPostUpdateEmailNotifyScriptHook_()
    #
    elif ! grep -qE "$POST_UPDATE_EMAIL_SCRIPT_JOB" "$hookScriptFile"
    then
+      # Keep the hook separate from the last command in services-start. #
+      if [ -s "$hookScriptFile" ] && [ "$(tail -n1 "$hookScriptFile" | wc -l)" -eq 0 ]
+      then
+          echo >> "$hookScriptFile"
+      fi
+
       jobHookAdded=true
       echo "$POST_UPDATE_EMAIL_SCRIPT_HOOK" >> "$hookScriptFile"
    fi
@@ -13160,6 +13180,12 @@ _CheckDNSResolutionForHost_()
 ##------------------------------------------##
 _PostUpdateEmailNotification_()
 {
+   # Startup may have discarded a disabled or incomplete notification. #
+   if [ ! -s "$saveEMailInfoMsg" ]
+   then
+       return 1
+   fi
+
    if [ "$(Get_Custom_Setting CheckChangeLog)" = "ENABLED" ]
    then
       Update_Custom_Settings "FW_New_Update_Changelog_Approval" "TBD"
@@ -13238,6 +13264,12 @@ _PostUpdateEmailNotification_()
    if ! _AcquireLock_ cliOptsLock
    then
        Say "${YLWct}**WARNING**${NOct}: Unable to reacquire cliOptsLock. Post-update email state was preserved for retry."
+       return 1
+   fi
+
+   # Another sender may have finished while this one waited for the network. #
+   if [ ! -s "$saveEMailInfoMsg" ]
+   then
        return 1
    fi
 
