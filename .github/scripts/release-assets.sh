@@ -67,7 +67,7 @@ verify()
 {
     local expected="$1" signed="$2" file fingerprint html lines
     local p q c e last n stamp type first end key
-    local stampLine header identity
+    local stampLine header identity version
 
     work="$(mktemp -d)"
     trap 'rm -rf -- "$work"' EXIT
@@ -115,6 +115,14 @@ verify()
         if [ "$p" -eq "$((n + 3 + html))" ]; then
             header="$(sed -n "${stampLine}p" "$signed/$file")"
             identity="sigmon/1 project=MerlinAU file=$file"
+            # SIGMON can include SCRIPT_VERSION in the signed script identity.
+            if [[ $file == MerlinAU.sh && $header == *" version="* ]]; then
+                version="$(head -n 1 "$expected/version.txt")"
+                [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+                    grep -Fxq "readonly SCRIPT_VERSION=$version" "$expected/$file" ||
+                    fail "Invalid prepared script version."
+                identity+=" version=$version"
+            fi
             identity+=" sig=ecdsa-p521-sha512 key=sha256:$P521"
             identity+=" pq=ML-DSA-87 pqkey=sha256:$MLDSA87"
             if [ "$html" -eq 1 ]; then
