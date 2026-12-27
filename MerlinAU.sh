@@ -21,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.7
-readonly SCRIPT_VERSTAG="26122717"
+readonly SCRIPT_VERSTAG="26122718"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
@@ -3003,6 +3003,20 @@ _ManageSSHAlias_()
    esac
 }
 
+##---------------------------------------##
+## Added by ExtremeFiretop [2026-Dec-27] ##
+##---------------------------------------##
+_EnsureHookNewline_()
+{
+   local hookScriptFile="$1"
+
+   # Keep the previous command intact when MerlinAU removes its hook. #
+   if [ -s "$hookScriptFile" ] && [ "$(tail -n1 "$hookScriptFile" | wc -l)" -eq 0 ]
+   then
+       echo >> "$hookScriptFile"
+   fi
+}
+
 ##----------------------------------------##
 ## Modified by Martinski W. [2025-Jan-12] ##
 ##----------------------------------------##
@@ -3037,6 +3051,8 @@ _AutoStartupHook_()
                fi
                if [ "$theLineCountEx" -eq 0 ]
                then
+                  _EnsureHookNewline_ "$theHookScriptFile" || return 1
+
                   {
                     echo '[ -x '"$theScriptFilePath"' ] && '"$theScriptFilePath"' startup "$@" & '"$theScriptNameTag"
                   } >> "$theHookScriptFile"
@@ -3085,6 +3101,8 @@ _AutoServiceEvent_()
                fi
                if [ "$theLineCountEx" -eq 0 ]
                then
+                  _EnsureHookNewline_ "$theHookScriptFile" || return 1
+
                   {
                     echo 'if echo "$2" | /bin/grep -q "'"$SCRIPT_NAME"'" ; then { '"$theScriptFilePath"' service_event "$@" & }; fi '"$theScriptNameTag"
                   } >> "$theHookScriptFile"
@@ -5317,11 +5335,7 @@ _AddPostUpdateEmailNotifyScriptHook_()
    #
    elif ! grep -qE "$POST_UPDATE_EMAIL_SCRIPT_JOB" "$hookScriptFile"
    then
-      # Keep the hook separate from the last command in services-start. #
-      if [ -s "$hookScriptFile" ] && [ "$(tail -n1 "$hookScriptFile" | wc -l)" -eq 0 ]
-      then
-          echo >> "$hookScriptFile"
-      fi
+      _EnsureHookNewline_ "$hookScriptFile" || return 1
 
       jobHookAdded=true
       echo "$POST_UPDATE_EMAIL_SCRIPT_HOOK" >> "$hookScriptFile"
