@@ -5,6 +5,7 @@
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
 # Last Modified: 2027-Jan-01
+# Modified development copy for AiMesh notification testing. Unofficial, unsigned.
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -4491,14 +4492,14 @@ _CreateEMailContent_()
 
    rm -f "$tempEMailContent" "$tempEMailBodyMsg"
 
-   if [ -s "$tempNodeEMailList" ]
+   if [ "$1" = AGGREGATED_UPDATE_NOTIFICATION ]
    then subjectStrTag="F/W Update Available"
    else subjectStrTag="F/W Update Status"
    fi
    if echo "$1" | grep -q '._SCRIPT_UPDATE_.'
    then subjectStrTag="Script Update Status"
    fi
-   if [ -s "$tempNodeEMailList" ]
+   if [ "$1" = AGGREGATED_UPDATE_NOTIFICATION ]
    then subjectStr="$subjectStrTag for AiMesh Node(s)"
    else subjectStr="$subjectStrTag for $MODEL_ID"
    fi
@@ -4543,20 +4544,17 @@ _CreateEMailContent_()
            } > "$tempEMailBodyMsg"
            ;;
        AGGREGATED_UPDATE_NOTIFICATION)
-           if "$aiMeshNodes_OK" && [ -n "$node_list" ]; then
-              nodefwNewUpdateVersion="$(_GetLatestFWUpdateVersionFromNode_ 1)"
-           fi
-           if [ -z "$nodefwNewUpdateVersion" ]
+           # A later node may be busy or offline. Use the queued entries only.
+           if [ ! -s "$tempNodeEMailList" ]
            then
-               Say "${REDct}**ERROR**${NOct}: Unable to send node email notification [No saved info]."
+               Say "Unable to send the AiMesh notification. No nodes were queued."
                return 1
            fi
            emailBodyTitle="New Firmware Update(s) for AiMesh Node(s)"
-           NODE_UPDATE_CONTENT="$(cat "$tempNodeEMailList")"
            {
              echo "The following AiMesh Node(s) have a new F/W Update version available:"
-             echo "$NODE_UPDATE_CONTENT"
-           } > "$tempEMailBodyMsg"
+             cat "$tempNodeEMailList"
+           } > "$tempEMailBodyMsg" || return 1
            ;;
        START_FW_UPDATE_STATUS)
            emailBodyTitle="New Firmware Flash Started"
@@ -4772,7 +4770,11 @@ EOF
    fi
 
    ## Email Body ##
-   cat "$tempEMailBodyMsg" >> "$tempEMailContent"
+   if ! cat "$tempEMailBodyMsg" >> "$tempEMailContent"
+   then
+       rm -f "$tempEMailBodyMsg" "$tempEMailContent"
+       return 1
+   fi
 
    ## Footer ##
    if "$isEMailFormatHTML"
@@ -4796,7 +4798,6 @@ EOF
    fi
 
    rm -f "$tempEMailBodyMsg"
-   rm -f "$tempNodeEMailList"
    return 0
 }
 
@@ -7032,16 +7033,56 @@ _NodeActiveStatus_()
 ##----------------------------------------##
 _Populate_Node_Settings_()
 {
-    local MAC_address="$1"
-    local model_id="$2"
-    local update_date="$3"
-    local update_vers="$4"
-    local nodeKeyPrefix="Node_${MAC_address}_"
+    # Each group contains MAC, hostname, notification date and firmware version.
+    # Replace the settings once so a failed write cannot advance only some nodes.
+    local stageDir  stagedFile  updatedSettings  attempt  result=1
+    [ "$#" -gt 0 ] && [ $(( $# % 4 )) -eq 0 ] || return 1
+    updatedSettings="$(awk -F '=' '
+        function save(key, value) {
+            if (!(key in updates)) keys[++total] = key
+            updates[key] = sprintf("%s=%c%s%c", key, 39, value, 39)
+        }
+        BEGIN {
+            # Keep values literal, including spaces, apostrophes and equals signs.
+            for (idx = 1; idx < ARGC; idx += 4) {
+                prefix = "Node_" ARGV[idx] "_"
+                if (ARGV[idx + 1] != "") save(prefix "Model_NameID", ARGV[idx + 1])
+                save(prefix "New_Notification_Date", ARGV[idx + 2])
+                save(prefix "New_Notification_Vers", ARGV[idx + 3])
+            }
+            ARGC = 1
+        }
+        $1 in updates {
+            if (!written[$1]++) print updates[$1]
+            next
+        }
+        { print }
+        END {
+            for (idx = 1; idx <= total; idx++)
+                if (!(keys[idx] in written)) print updates[keys[idx]]
+            # Protect trailing newlines from command substitution.
+            printf "."
+        }' "$@" < "$CONFIG_FILE")" || return 1
 
-    # Update or add each piece of information
-    Update_Custom_Settings "${nodeKeyPrefix}Model_NameID" "$model_id"
-    Update_Custom_Settings "${nodeKeyPrefix}New_Notification_Date" "$update_date"
-    Update_Custom_Settings "${nodeKeyPrefix}New_Notification_Vers" "$update_vers"
+    # BusyBox awk can return success on a short write. Check the shell write
+    # before replacing the original, retaining its permissions and ownership.
+    case "$updatedSettings" in *.) ;; *) return 1 ;; esac
+    # Stage beside the settings for a single rename, even without mktemp.
+    for attempt in 0 1 2 3 4 5 6 7 8 9
+    do
+        stageDir="${CONFIG_FILE}.nodes.$$.$attempt"
+        mkdir -m 700 "$stageDir" 2>/dev/null || continue
+        stagedFile="$stageDir/settings"
+        if cp -p "$CONFIG_FILE" "$stagedFile" &&
+           printf '%s' "${updatedSettings%.}" > "$stagedFile" &&
+           mv -f "$stagedFile" "$CONFIG_FILE"
+        then
+            result=0
+        fi
+        rm -rf "$stageDir"
+        return "$result"
+    done
+    return 1
 }
 
 ##---------------------------------------##
@@ -11108,89 +11149,61 @@ _CheckNodeFWUpdateNotification_()
    if [ $# -lt 2 ] || [ -z "$1" ] || [ -z "$2" ]
    then echo "**ERROR** **NO_PARAMS**" ; return 1 ; fi
 
-   local nodeNumOfFields  nodefwNewUpdateVersNum
    local currentVersionStr="$1"  releaseVersionStr="$2"
+   local nodeNumOfFields  currentNum  releaseNum  notifiedNum=0
+   local notifiedVersion  notifiedDate  changelogURL  nodeName  nodeLine  scheduleNote
 
+   [ -n "$node_label_mac" ] || return 1
    nodeNumOfFields="$(echo "$currentVersionStr" | awk -F '.' '{print NF}')"
-   nodecurrentVersionNum="$(_FWVersionStrToNum_ "$currentVersionStr" "$nodeNumOfFields")"
-   nodereleaseVersionNum="$(_FWVersionStrToNum_ "$releaseVersionStr" "$nodeNumOfFields")"
+   currentNum="$(_FWVersionStrToNum_ "$currentVersionStr" "$nodeNumOfFields")"
+   releaseNum="$(_FWVersionStrToNum_ "$releaseVersionStr" "$nodeNumOfFields")"
+   notifiedVersion="$(_GetAllNodeSettings_ "$node_label_mac" New_Notification_Vers)"
+   notifiedDate="$(_GetAllNodeSettings_ "$node_label_mac" New_Notification_Date)"
 
-   if [ "$nodecurrentVersionNum" -ge "$nodereleaseVersionNum" ]
+   if [ -n "$notifiedVersion" ] && [ "$notifiedVersion" != TBD ]
    then
-       _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" "TBD" "TBD" "$uid"
+       nodeNumOfFields="$(echo "$notifiedVersion" | awk -F '.' '{print NF}')"
+       notifiedNum="$(_FWVersionStrToNum_ "$notifiedVersion" "$nodeNumOfFields")"
+   fi
+
+   if [ "$currentNum" -ge "$releaseNum" ]
+   then
+       # A stale response is not proof that the notified release was installed.
+       [ "$currentNum" -lt "$notifiedNum" ] && return 1
+       if [ "$notifiedVersion" != TBD ] || [ "$notifiedDate" != TBD ]
+       then
+           _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" TBD TBD ||
+               return 2
+       fi
        return 1
    fi
 
-   nodefwNewUpdateNotificationVers="$(_GetAllNodeSettings_ "$node_label_mac" "New_Notification_Vers")"
-   if [ -z "$nodefwNewUpdateNotificationVers" ] || [ "$nodefwNewUpdateNotificationVers" = "TBD" ]
+   # Suppress only releases already covered by a successful notification.
+   if [ -n "$notifiedDate" ] && [ "$notifiedDate" != TBD ]
    then
-       nodefwNewUpdateNotificationVers="$releaseVersionStr"
-       _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" "TBD" "$nodefwNewUpdateNotificationVers" "$uid"
-   else
-       nodeNumOfFields="$(echo "$nodefwNewUpdateNotificationVers" | awk -F '.' '{print NF}')"
-       nodefwNewUpdateVersNum="$(_FWVersionStrToNum_ "$nodefwNewUpdateNotificationVers" "$nodeNumOfFields")"
-       if [ "$nodereleaseVersionNum" -gt "$nodefwNewUpdateVersNum" ]
-       then
-           nodefwNewUpdateNotificationVers="$releaseVersionStr"
-           nodefwNewUpdateNotificationDate="$(date +"$FW_UpdateNotificationDateFormat")"
-           _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" "$nodefwNewUpdateNotificationDate" "$nodefwNewUpdateNotificationVers" "$uid"
-           nodefriendlyname="$(_GetAllNodeSettings_ "$node_label_mac" "Model_NameID")"
-           {
-             echo ""
-             echo "AiMesh Node <b>${nodefriendlyname}</b> with MAC address <b>${node_label_mac}</b> requires update from <b>${1}</b> to <b>${2}</b> version."
-             echo "(<b>${1}</b> --> <b>${2}</b>)"
-             echo "Please click here to review the latest changelog:"
-             if "$NodeGNUtonFW"
-             then
-                 GnutonChangeLogURL="$(GetLatestChangelogURL "$(_GetGnutonReleaseURL_ "$node_firmver")")"
-                 echo "$GnutonChangeLogURL"
-             else
-                 if [ "$node_firmver" -eq 3006 ]
-                 then
-                     MerlinChangeLogURL="${CL_URL_3006}"
-                 elif echo "$node_buildno" | grep -qE "^386[.]"
-                 then
-                     MerlinChangeLogURL="${CL_URL_386}"
-                 else
-                     MerlinChangeLogURL="${CL_URL_NG}"
-                 fi
-                 echo "$MerlinChangeLogURL"
-             fi
-             echo "Automated update will be scheduled <b>only if</b> MerlinAU is installed on the node."
-           } > "$tempNodeEMailList"
-       fi
+       [ "$releaseNum" -gt "$notifiedNum" ] || return 1
    fi
 
-   nodefwNewUpdateNotificationDate="$(_GetAllNodeSettings_ "$node_label_mac" "New_Notification_Date")"
-   if [ -z "$nodefwNewUpdateNotificationDate" ] || [ "$nodefwNewUpdateNotificationDate" = "TBD" ]
+   nodeName="${node_lan_hostname:-$node_label_mac}"
+   if "$NodeGNUtonFW"
    then
-       nodefwNewUpdateNotificationDate="$(date +"$FW_UpdateNotificationDateFormat")"
-       _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" "$nodefwNewUpdateNotificationDate" "$nodefwNewUpdateNotificationVers" "$uid"
-       nodefriendlyname="$(_GetAllNodeSettings_ "$node_label_mac" "Model_NameID")"
-       {
-         echo ""
-         echo "AiMesh Node <b>${nodefriendlyname}</b> with MAC address <b>${node_label_mac}</b> requires update from <b>${1}</b> to <b>${2}</b> version."
-         echo "(<b>${1}</b> --> <b>${2}</b>)"
-         echo "Please click here to review the latest changelog:"
-         if "$NodeGNUtonFW"
-         then
-             GnutonChangeLogURL="$(GetLatestChangelogURL "$(_GetGnutonReleaseURL_ "$node_firmver")")"
-             echo "$GnutonChangeLogURL"
-         else
-             if [ "$node_firmver" -eq 3006 ]
-             then
-                 MerlinChangeLogURL="${CL_URL_3006}"
-             elif echo "$node_buildno" | grep -qE "^386[.]"
-             then
-                 MerlinChangeLogURL="${CL_URL_386}"
-             else
-                 MerlinChangeLogURL="${CL_URL_NG}"
-             fi
-             echo "$MerlinChangeLogURL"
-         fi
-         echo "Automated update will be scheduled <b>only if</b> MerlinAU is installed on the node."
-       } > "$tempNodeEMailList"
+       changelogURL="$(GetLatestChangelogURL "$(_GetGnutonReleaseURL_ "$node_firmver")")"
+   elif [ "$node_firmver" -eq 3006 ]
+   then changelogURL="$CL_URL_3006"
+   elif echo "$node_buildno" | grep -qE "^386[.]"
+   then changelogURL="$CL_URL_386"
+   else changelogURL="$CL_URL_NG"
    fi
+
+   # Return success only when this node has been added to this scan's email.
+   nodeLine="AiMesh Node <b>$nodeName</b> with MAC address <b>$node_label_mac</b>"
+   nodeLine="$nodeLine requires update from <b>$currentVersionStr</b>"
+   scheduleNote="Automated update will be scheduled <b>only if</b>"
+   printf '%s\n' "" "$nodeLine to <b>$releaseVersionStr</b> version." \
+       "(<b>$currentVersionStr</b> --> <b>$releaseVersionStr</b>)" \
+       "Please click here to review the latest changelog:" "$changelogURL" \
+       "$scheduleNote MerlinAU is installed on the node." >> "$tempNodeEMailList" ||
+       return 2
    return 0
 }
 
@@ -14336,7 +14349,11 @@ _ProcessMeshNodes_()
     fi
     # 'true' to include extra logic, 'false' to exclude #
     local includeExtraLogic="$1"
-    local runID  credsENC
+    local runID  credsENC  queuedMACs=""  scanStatus=0
+
+    # Stage the matching settings as quoted argument groups until delivery.
+    set --
+    rm -f "$tempNodeEMailList" || return 1
 
     if "$aiMeshNodes_OK"
     then
@@ -14440,7 +14457,23 @@ _ProcessMeshNodes_()
                 then
                     Node_FW_NewUpdateVersion="NONE FOUND"
                 else
-                    _CheckNodeFWUpdateNotification_ "$Node_combinedVer" "$Node_FW_NewUpdateVersion"
+                    case " $queuedMACs " in
+                        *" $node_label_mac "*) ;;  # Already in this scan.
+                        *)
+                            if _CheckNodeFWUpdateNotification_ "$Node_combinedVer" \
+                                "$Node_FW_NewUpdateVersion"
+                            then
+                                queuedMACs="$queuedMACs $node_label_mac"
+                                set -- "$@" "$node_label_mac" "$node_lan_hostname" \
+                                    "$(date +"$FW_UpdateNotificationDateFormat")" \
+                                    "$Node_FW_NewUpdateVersion"
+                            elif [ "$?" -gt 1 ]
+                            then
+                                scanStatus=1
+                                Say "Unable to prepare the AiMesh notification."
+                            fi
+                            ;;
+                    esac
                 fi
 
                 if "$includeExtraLogic"
@@ -14450,10 +14483,21 @@ _ProcessMeshNodes_()
                 fi
             done
 
-            if [ -s "$tempNodeEMailList" ]
+            if [ "$scanStatus" -eq 0 ] && [ "$#" -gt 0 ]
             then
-                _SendEMailNotification_ AGGREGATED_UPDATE_NOTIFICATION
+                if _SendEMailNotification_ AGGREGATED_UPDATE_NOTIFICATION
+                then
+                    if ! _Populate_Node_Settings_ "$@"
+                    then
+                        Say "AiMesh email sent. Settings save failed. Alert may repeat."
+                        scanStatus=1
+                    fi
+                else
+                    # Leave previous notification records intact for the next scan.
+                    scanStatus=1
+                fi
             fi
+            rm -f "$tempNodeEMailList"
 
             rm -f "/tmp/${runID}."*.vars "/tmp/${runID}."*.busy "/tmp/${runID}."*.cookie
         else
@@ -14463,6 +14507,7 @@ _ProcessMeshNodes_()
             fi
         fi
     fi
+    return "$scanStatus"
 }
 
 keepZIPfile=0
