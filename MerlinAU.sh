@@ -5,7 +5,6 @@
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
 # Last Modified: 2027-Jan-01
-# Modified development copy for AiMesh notification testing. Unofficial, unsigned.
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -22,7 +21,7 @@ set -u
 
 ## Set version for each Production Release ##
 readonly SCRIPT_VERSION=1.7.8
-readonly SCRIPT_VERSTAG="27010110"
+readonly SCRIPT_VERSTAG="27010112"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
 SCRIPT_BRANCH="dev"
