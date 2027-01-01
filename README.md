@@ -1,7 +1,7 @@
 # MerlinAU - AsusWRT-Merlin Firmware Auto Updater
 
-## v1.7.7
-## 2026-Dec-27
+## v1.7.8
+## 2026-Jan-01
 
 ## WebUI:
 <img width="775" height="1640" alt="image" src="https://github.com/user-attachments/assets/846f889b-b39f-4ffe-a37a-8892ad9b2f7f" />
@@ -176,20 +176,18 @@ See:
 
 ## Installation
 
-> [!IMPORTANT]
-> On December 26, 2026, [TLC announced the discontinuation of amtm](https://www.snbforums.com/threads/amtm-and-diversion-are-permanently-offline-fresh-installs-are-no-longer-possible.98501/).
->
-> MerlinAU remains independently maintained and can be installed directly from GitHub without amtm.
->
-> Existing MerlinAU installations do not require reinstallation.
-> If you use amtm for email, keep its settings until you have saved and tested
-> a [MerlinAU email profile](#email-notifications).
-
 ### Prerequisites
 
 - A supported ASUS router running Asuswrt-Merlin or GNUton firmware.
 - SSH access to the router.
 - A working internet connection on the router.
+
+### AMTM Installation
+
+*MerlinAU is now available through AMTM!*
+1. Simply connect to the router via SSH and type: "amtm" to load AMTM
+2. Select option (i) to view the list of available applications.
+3. MerlinAU is option (8) from AMTM.
 
 ### Manual Installation
 

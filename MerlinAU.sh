@@ -4,7 +4,7 @@
 #
 # Project Created: 2023-Oct-01 by @ExtremeFiretop
 # Official Co-Author: @Martinski W. since 2023-Nov-01
-# Last Modified: 2026-Dec-27
+# Last Modified: 2027-Jan-01
 #
 # MerlinAU™ / MerlinAutoUpdate™
 # Official project: https://github.com/ExtremeFiretop/MerlinAutoUpdate-Router
@@ -20,11 +20,11 @@
 set -u
 
 ## Set version for each Production Release ##
-readonly SCRIPT_VERSION=1.7.7
-readonly SCRIPT_VERSTAG="26122718"
+readonly SCRIPT_VERSION=1.7.8
+readonly SCRIPT_VERSTAG="27010112"
 readonly SCRIPT_NAME="MerlinAU"
 ## Set to "master" for Production Releases ##
-SCRIPT_BRANCH="master"
+SCRIPT_BRANCH="dev"
 
 ##----------------------------------------##
 ## Modified by Martinski W. [2024-Jul-03] ##
@@ -559,54 +559,41 @@ _WaitForYESorNO_()
    fi
 }
 
-##----------------------------------------##
-## Modified by Martinski W. [2025-Jan-11] ##
-##----------------------------------------##
+##------------------------------------------##
+## Modified by ExtremeFiretop [2026-Jan-01] ##
+##------------------------------------------##
 readonly LockFilePath="/tmp/var/${ScriptFNameTag}.LOCK"
-readonly LockTypeRegEx="(cliMenuLock|cliOptsLock|cliFileLock)"
 
-_FindLockFileTypes_()
-{ grep -woE "$LockTypeRegEx" "$LockFilePath" | tr '\n' ' ' | sed 's/[ ]*$//' ; }
-
+# Serialize only the short file edits. Use a separate guard because sed -i
+# and mv replace the lock file. Closing FD 9 releases the guard on every exit.
 _ReleaseLock_()
-{
-   local lockType
-   if [ $# -eq 0 ] || [ -z "$1" ]
-   then lockType=""
-   else lockType="$1"
+(
+   flock -x 9 || exit 1
+   [ -s "$LockFilePath" ] || exit 0
+
+   # A timed-out caller may own none of the remaining rows.
+   if [ -n "${1:-}" ]
+   then sed -i "/^$$|${1}\$/d" "$LockFilePath"
+   else sed -i "/^$$|/d" "$LockFilePath"
    fi
-   if [ -s "$LockFilePath" ] && \
-      [ "$(wc -l < "$LockFilePath")" -gt 1 ]
-   then
-       if [ -z "$lockType" ]
-       then sed -i "/^$$|/d" "$LockFilePath"
-       else sed -i "/^$$|${1}$/d" "$LockFilePath"
-       fi
-       [ -s "$LockFilePath" ] && return 0
-   fi
-   printf '' > "$LockFilePath"
-}
+) 9>>"${LockFilePath}.guard"
 
 ## Defaults ##
 LockSleepDelaySecs=5
 LockMaxTimeoutSecs=120
-LockFileMaxAgeSecs=600  #10-minutes#
 
 if [ $# -eq 0 ] || [ -z "$1" ]
 then
    #Interactive Mode#
    LockMaxTimeoutSecs=5
-   LockFileMaxAgeSecs=1200
 else
    case "$1" in
        run_now|amtmupdate|resetLockFile)
            LockSleepDelaySecs=2
            LockMaxTimeoutSecs=1
-           LockFileMaxAgeSecs=1200
            ;;
        startup|addCronJob)
            LockMaxTimeoutSecs=600
-           LockFileMaxAgeSecs=900
            ;;
    esac
 fi
@@ -632,76 +619,83 @@ _IsMerlinAU_PID_()
 }
 
 ##------------------------------------------##
-## Modified by ExtremeFiretop [2026-Oct-20] ##
+## Modified by ExtremeFiretop [2027-Jan-01] ##
 ##------------------------------------------##
+# Return the blocking PID on stdout only when another process owns the lock.
+# A clock correction can make a new lock look hours old. Check each owner
+# instead, retaining live locks of other types in the existing PID|type format.
+_TryAcquireLock_()
+(
+   local lockTypeReq="$1"  ownerPID  ownerType  activeLocks=""
+
+   flock -x 9 || exit 1
+   if [ -s "$LockFilePath" ]
+   then
+       while IFS='|' read -r ownerPID ownerType
+       do
+           case "$ownerPID" in
+               ''|0*|*[!0-9]*) continue ;;
+           esac
+
+           if [ "$ownerPID" = "$$" ]
+           then
+               [ "$ownerType" = "$lockTypeReq" ] && exit 0
+           elif ! _IsMerlinAU_PID_ "$ownerPID"
+           then
+               continue
+           elif [ "$lockTypeReq" = cliAnyLock ] || \
+                [ "$ownerType" = cliAnyLock ] || [ "$ownerType" = "$lockTypeReq" ]
+           then
+               echo "$ownerPID"
+               exit 1
+           fi
+           activeLocks="${activeLocks}${ownerPID}|${ownerType}
+"
+       done < "$LockFilePath" || exit 1
+   fi
+
+   # Publish the retained rows and new owner together while holding the guard.
+   if ! printf '%s%s|%s\n' "$activeLocks" "$$" "$lockTypeReq" > "$LockFilePath.$$" ||
+      ! mv -f "$LockFilePath.$$" "$LockFilePath"
+   then
+       rm -f "$LockFilePath.$$"
+       exit 1
+   fi
+) 9>>"${LockFilePath}.guard"
+
 _AcquireLock_()
 {
-   local retCode  waitTimeoutSecs
-   local lockFileSecs  ageOfLockSecs  oldPID
-   local lockTypeReq  lockTypeFound  savedVerbose
+   local lockTypeReq="${1:-cliAnyLock}"  oldPID  sleepSecs
+   local waitTimeoutSecs=0  retCode=1  savedVerbose="$isVerbose"
 
-   if [ $# -gt 0 ] && [ -n "$1" ]
-   then lockTypeReq="$1"
-   else lockTypeReq="cliAnyLock"
-   fi
-
-   _CreateLockFile_()
-   { echo "$$|$lockTypeReq" > "$LockFilePath" ; }
-
-   if [ ! -s "$LockFilePath" ]
-   then _CreateLockFile_ ; return 0
-   fi
-
-   retCode=1
-   lockTypeFound=""
-   waitTimeoutSecs=0
-   savedVerbose="$isVerbose" ; isVerbose=true
-
+   isVerbose=true
    while true
    do
-      if [ -s "$LockFilePath" ]
-      then
-          oldPID="$(head -n1 "$LockFilePath" |  awk -F '|' '{print $1}')"
-          if [ -n "$oldPID" ] && ! _IsMerlinAU_PID_ "$oldPID"
-          then sed -i "/^${oldPID}|/d" "$LockFilePath"
-          fi
-          lockFileSecs="$(date +%s -r "$LockFilePath")"
-          lockTypeFound="$(_FindLockFileTypes_)"
-          if [ "$lockTypeReq" != "cliAnyLock" ] && \
-             ! echo "$lockTypeFound" | grep -qw "$lockTypeReq"
-          then # Specific "Lock Type" NOT found #
-              echo "$$|$lockTypeReq" >> "$LockFilePath"
-              retCode=0 ; break
-          fi
-          [ -z "$lockTypeFound" ] && lockTypeFound="noTypeLock"
-      else
-          _CreateLockFile_
-          retCode=0 ; break
-      fi
+       if oldPID="$(_TryAcquireLock_ "$lockTypeReq")"
+       then
+           retCode=0
+           break
+       fi
+       if [ -z "$oldPID" ]
+       then
+           Say "${REDct}**ERROR**${NOct}: Unable to update $LockFilePath."
+           break
+       fi
 
-      ageOfLockSecs="$(($(date +%s) - lockFileSecs))"
-      if [ "$ageOfLockSecs" -gt "$LockFileMaxAgeSecs" ]
-      then
-          Say "Stale Lock Found (older than $LockFileMaxAgeSecs secs). Resetting lock file..."
-          if [ -n "$oldPID" ] && \
-             _IsMerlinAU_PID_ "$oldPID"
-          then
-              kill -TERM "$oldPID" ; wait "$oldPID"
-          fi
-          _CreateLockFile_
-          retCode=0 ; break
-      elif [ "$waitTimeoutSecs" -le "$LockMaxTimeoutSecs" ]
-      then
-          if [ "$((waitTimeoutSecs % 10))" -eq 0 ]
-          then
-              Say "Lock Found [$lockTypeFound: $ageOfLockSecs secs]. Waiting for script [PID=$oldPID] to exit [Timer: $waitTimeoutSecs secs]"
-          fi
-          sleep "$LockSleepDelaySecs"
-          waitTimeoutSecs="$((waitTimeoutSecs + LockSleepDelaySecs))"
-      else
-          Say "${REDct}**ERROR**${NOct}: The shell script ${ScriptFileName} [PID=$oldPID] is already running [$lockTypeFound: $ageOfLockSecs secs]"
-          retCode=1 ; break
-      fi
+       # Bound this caller's wait without ever evicting a live lock owner.
+       if [ "$waitTimeoutSecs" -ge "$LockMaxTimeoutSecs" ]
+       then
+           Say "${REDct}**ERROR**${NOct}: $lockTypeReq still held by PID $oldPID."
+           break
+       fi
+       if [ "$((waitTimeoutSecs % 10))" -eq 0 ]
+       then
+           Say "Lock Found [$lockTypeReq, PID=$oldPID]. Waited $waitTimeoutSecs secs."
+       fi
+       sleepSecs="$((LockMaxTimeoutSecs - waitTimeoutSecs))"
+       [ "$sleepSecs" -gt "$LockSleepDelaySecs" ] && sleepSecs="$LockSleepDelaySecs"
+       sleep "$sleepSecs"
+       waitTimeoutSecs="$((waitTimeoutSecs + sleepSecs))"
    done
 
    isVerbose="$savedVerbose"
@@ -2196,8 +2190,14 @@ _GetAllNodeSettings_()
         matched_lines="$(grep -E "^${fullKeyName}=.*" "$CONFIG_FILE")"
         if [ -n "$matched_lines" ]
         then
-            # Extract the value from the first matched line #
-            setting_value="$(echo "$matched_lines" | head -n 1 | cut -f2- -d'=' | tr -d '"')"
+            # Accept both generations of node settings. Strip only paired quotes.
+            setting_value="$(echo "$matched_lines" | head -n 1 | cut -f2- -d'=')"
+            case "$setting_value" in
+                \'*\'|\"*\")
+                    setting_value="${setting_value#?}"
+                    setting_value="${setting_value%?}"
+                    ;;
+            esac
         fi
     fi
     echo "$setting_value"
@@ -4491,14 +4491,14 @@ _CreateEMailContent_()
 
    rm -f "$tempEMailContent" "$tempEMailBodyMsg"
 
-   if [ -s "$tempNodeEMailList" ]
+   if [ "$1" = AGGREGATED_UPDATE_NOTIFICATION ]
    then subjectStrTag="F/W Update Available"
    else subjectStrTag="F/W Update Status"
    fi
    if echo "$1" | grep -q '._SCRIPT_UPDATE_.'
    then subjectStrTag="Script Update Status"
    fi
-   if [ -s "$tempNodeEMailList" ]
+   if [ "$1" = AGGREGATED_UPDATE_NOTIFICATION ]
    then subjectStr="$subjectStrTag for AiMesh Node(s)"
    else subjectStr="$subjectStrTag for $MODEL_ID"
    fi
@@ -4543,20 +4543,17 @@ _CreateEMailContent_()
            } > "$tempEMailBodyMsg"
            ;;
        AGGREGATED_UPDATE_NOTIFICATION)
-           if "$aiMeshNodes_OK" && [ -n "$node_list" ]; then
-              nodefwNewUpdateVersion="$(_GetLatestFWUpdateVersionFromNode_ 1)"
-           fi
-           if [ -z "$nodefwNewUpdateVersion" ]
+           # A later node may be busy or offline. Use the queued entries only.
+           if [ ! -s "$tempNodeEMailList" ]
            then
-               Say "${REDct}**ERROR**${NOct}: Unable to send node email notification [No saved info]."
+               Say "Unable to send the AiMesh notification. No nodes were queued."
                return 1
            fi
            emailBodyTitle="New Firmware Update(s) for AiMesh Node(s)"
-           NODE_UPDATE_CONTENT="$(cat "$tempNodeEMailList")"
            {
              echo "The following AiMesh Node(s) have a new F/W Update version available:"
-             echo "$NODE_UPDATE_CONTENT"
-           } > "$tempEMailBodyMsg"
+             cat "$tempNodeEMailList"
+           } > "$tempEMailBodyMsg" || return 1
            ;;
        START_FW_UPDATE_STATUS)
            emailBodyTitle="New Firmware Flash Started"
@@ -4772,7 +4769,11 @@ EOF
    fi
 
    ## Email Body ##
-   cat "$tempEMailBodyMsg" >> "$tempEMailContent"
+   if ! cat "$tempEMailBodyMsg" >> "$tempEMailContent"
+   then
+       rm -f "$tempEMailBodyMsg" "$tempEMailContent"
+       return 1
+   fi
 
    ## Footer ##
    if "$isEMailFormatHTML"
@@ -4796,7 +4797,6 @@ EOF
    fi
 
    rm -f "$tempEMailBodyMsg"
-   rm -f "$tempNodeEMailList"
    return 0
 }
 
@@ -7032,16 +7032,56 @@ _NodeActiveStatus_()
 ##----------------------------------------##
 _Populate_Node_Settings_()
 {
-    local MAC_address="$1"
-    local model_id="$2"
-    local update_date="$3"
-    local update_vers="$4"
-    local nodeKeyPrefix="Node_${MAC_address}_"
+    # Each group contains MAC, hostname, notification date and firmware version.
+    # Replace the settings once so a failed write cannot advance only some nodes.
+    local stageDir  stagedFile  updatedSettings  attempt  result=1
+    [ "$#" -gt 0 ] && [ $(( $# % 4 )) -eq 0 ] || return 1
+    updatedSettings="$(awk -F '=' '
+        function save(key, value) {
+            if (!(key in updates)) keys[++total] = key
+            updates[key] = sprintf("%s=%c%s%c", key, 39, value, 39)
+        }
+        BEGIN {
+            # Keep values literal, including spaces, apostrophes and equals signs.
+            for (idx = 1; idx < ARGC; idx += 4) {
+                prefix = "Node_" ARGV[idx] "_"
+                if (ARGV[idx + 1] != "") save(prefix "Model_NameID", ARGV[idx + 1])
+                save(prefix "New_Notification_Date", ARGV[idx + 2])
+                save(prefix "New_Notification_Vers", ARGV[idx + 3])
+            }
+            ARGC = 1
+        }
+        $1 in updates {
+            if (!written[$1]++) print updates[$1]
+            next
+        }
+        { print }
+        END {
+            for (idx = 1; idx <= total; idx++)
+                if (!(keys[idx] in written)) print updates[keys[idx]]
+            # Protect trailing newlines from command substitution.
+            printf "."
+        }' "$@" < "$CONFIG_FILE")" || return 1
 
-    # Update or add each piece of information
-    Update_Custom_Settings "${nodeKeyPrefix}Model_NameID" "$model_id"
-    Update_Custom_Settings "${nodeKeyPrefix}New_Notification_Date" "$update_date"
-    Update_Custom_Settings "${nodeKeyPrefix}New_Notification_Vers" "$update_vers"
+    # BusyBox awk can return success on a short write. Check the shell write
+    # before replacing the original, retaining its permissions and ownership.
+    case "$updatedSettings" in *.) ;; *) return 1 ;; esac
+    # Stage beside the settings for a single rename, even without mktemp.
+    for attempt in 0 1 2 3 4 5 6 7 8 9
+    do
+        stageDir="${CONFIG_FILE}.nodes.$$.$attempt"
+        mkdir -m 700 "$stageDir" 2>/dev/null || continue
+        stagedFile="$stageDir/settings"
+        if cp -p "$CONFIG_FILE" "$stagedFile" &&
+           printf '%s' "${updatedSettings%.}" > "$stagedFile" &&
+           mv -f "$stagedFile" "$CONFIG_FILE"
+        then
+            result=0
+        fi
+        rm -rf "$stageDir"
+        return "$result"
+    done
+    return 1
 }
 
 ##---------------------------------------##
@@ -11108,89 +11148,61 @@ _CheckNodeFWUpdateNotification_()
    if [ $# -lt 2 ] || [ -z "$1" ] || [ -z "$2" ]
    then echo "**ERROR** **NO_PARAMS**" ; return 1 ; fi
 
-   local nodeNumOfFields  nodefwNewUpdateVersNum
    local currentVersionStr="$1"  releaseVersionStr="$2"
+   local nodeNumOfFields  currentNum  releaseNum  notifiedNum=0
+   local notifiedVersion  notifiedDate  changelogURL  nodeName  nodeLine  scheduleNote
 
+   [ -n "$node_label_mac" ] || return 1
    nodeNumOfFields="$(echo "$currentVersionStr" | awk -F '.' '{print NF}')"
-   nodecurrentVersionNum="$(_FWVersionStrToNum_ "$currentVersionStr" "$nodeNumOfFields")"
-   nodereleaseVersionNum="$(_FWVersionStrToNum_ "$releaseVersionStr" "$nodeNumOfFields")"
+   currentNum="$(_FWVersionStrToNum_ "$currentVersionStr" "$nodeNumOfFields")"
+   releaseNum="$(_FWVersionStrToNum_ "$releaseVersionStr" "$nodeNumOfFields")"
+   notifiedVersion="$(_GetAllNodeSettings_ "$node_label_mac" New_Notification_Vers)"
+   notifiedDate="$(_GetAllNodeSettings_ "$node_label_mac" New_Notification_Date)"
 
-   if [ "$nodecurrentVersionNum" -ge "$nodereleaseVersionNum" ]
+   if [ -n "$notifiedVersion" ] && [ "$notifiedVersion" != TBD ]
    then
-       _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" "TBD" "TBD" "$uid"
+       nodeNumOfFields="$(echo "$notifiedVersion" | awk -F '.' '{print NF}')"
+       notifiedNum="$(_FWVersionStrToNum_ "$notifiedVersion" "$nodeNumOfFields")"
+   fi
+
+   if [ "$currentNum" -ge "$releaseNum" ]
+   then
+       # A stale response is not proof that the notified release was installed.
+       [ "$currentNum" -lt "$notifiedNum" ] && return 1
+       if [ "$notifiedVersion" != TBD ] || [ "$notifiedDate" != TBD ]
+       then
+           _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" TBD TBD ||
+               return 2
+       fi
        return 1
    fi
 
-   nodefwNewUpdateNotificationVers="$(_GetAllNodeSettings_ "$node_label_mac" "New_Notification_Vers")"
-   if [ -z "$nodefwNewUpdateNotificationVers" ] || [ "$nodefwNewUpdateNotificationVers" = "TBD" ]
+   # Suppress only releases already covered by a successful notification.
+   if [ -n "$notifiedDate" ] && [ "$notifiedDate" != TBD ]
    then
-       nodefwNewUpdateNotificationVers="$releaseVersionStr"
-       _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" "TBD" "$nodefwNewUpdateNotificationVers" "$uid"
-   else
-       nodeNumOfFields="$(echo "$nodefwNewUpdateNotificationVers" | awk -F '.' '{print NF}')"
-       nodefwNewUpdateVersNum="$(_FWVersionStrToNum_ "$nodefwNewUpdateNotificationVers" "$nodeNumOfFields")"
-       if [ "$nodereleaseVersionNum" -gt "$nodefwNewUpdateVersNum" ]
-       then
-           nodefwNewUpdateNotificationVers="$releaseVersionStr"
-           nodefwNewUpdateNotificationDate="$(date +"$FW_UpdateNotificationDateFormat")"
-           _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" "$nodefwNewUpdateNotificationDate" "$nodefwNewUpdateNotificationVers" "$uid"
-           nodefriendlyname="$(_GetAllNodeSettings_ "$node_label_mac" "Model_NameID")"
-           {
-             echo ""
-             echo "AiMesh Node <b>${nodefriendlyname}</b> with MAC address <b>${node_label_mac}</b> requires update from <b>${1}</b> to <b>${2}</b> version."
-             echo "(<b>${1}</b> --> <b>${2}</b>)"
-             echo "Please click here to review the latest changelog:"
-             if "$NodeGNUtonFW"
-             then
-                 GnutonChangeLogURL="$(GetLatestChangelogURL "$(_GetGnutonReleaseURL_ "$node_firmver")")"
-                 echo "$GnutonChangeLogURL"
-             else
-                 if [ "$node_firmver" -eq 3006 ]
-                 then
-                     MerlinChangeLogURL="${CL_URL_3006}"
-                 elif echo "$node_buildno" | grep -qE "^386[.]"
-                 then
-                     MerlinChangeLogURL="${CL_URL_386}"
-                 else
-                     MerlinChangeLogURL="${CL_URL_NG}"
-                 fi
-                 echo "$MerlinChangeLogURL"
-             fi
-             echo "Automated update will be scheduled <b>only if</b> MerlinAU is installed on the node."
-           } > "$tempNodeEMailList"
-       fi
+       [ "$releaseNum" -gt "$notifiedNum" ] || return 1
    fi
 
-   nodefwNewUpdateNotificationDate="$(_GetAllNodeSettings_ "$node_label_mac" "New_Notification_Date")"
-   if [ -z "$nodefwNewUpdateNotificationDate" ] || [ "$nodefwNewUpdateNotificationDate" = "TBD" ]
+   nodeName="${node_lan_hostname:-$node_label_mac}"
+   if "$NodeGNUtonFW"
    then
-       nodefwNewUpdateNotificationDate="$(date +"$FW_UpdateNotificationDateFormat")"
-       _Populate_Node_Settings_ "$node_label_mac" "$node_lan_hostname" "$nodefwNewUpdateNotificationDate" "$nodefwNewUpdateNotificationVers" "$uid"
-       nodefriendlyname="$(_GetAllNodeSettings_ "$node_label_mac" "Model_NameID")"
-       {
-         echo ""
-         echo "AiMesh Node <b>${nodefriendlyname}</b> with MAC address <b>${node_label_mac}</b> requires update from <b>${1}</b> to <b>${2}</b> version."
-         echo "(<b>${1}</b> --> <b>${2}</b>)"
-         echo "Please click here to review the latest changelog:"
-         if "$NodeGNUtonFW"
-         then
-             GnutonChangeLogURL="$(GetLatestChangelogURL "$(_GetGnutonReleaseURL_ "$node_firmver")")"
-             echo "$GnutonChangeLogURL"
-         else
-             if [ "$node_firmver" -eq 3006 ]
-             then
-                 MerlinChangeLogURL="${CL_URL_3006}"
-             elif echo "$node_buildno" | grep -qE "^386[.]"
-             then
-                 MerlinChangeLogURL="${CL_URL_386}"
-             else
-                 MerlinChangeLogURL="${CL_URL_NG}"
-             fi
-             echo "$MerlinChangeLogURL"
-         fi
-         echo "Automated update will be scheduled <b>only if</b> MerlinAU is installed on the node."
-       } > "$tempNodeEMailList"
+       changelogURL="$(GetLatestChangelogURL "$(_GetGnutonReleaseURL_ "$node_firmver")")"
+   elif [ "$node_firmver" -eq 3006 ]
+   then changelogURL="$CL_URL_3006"
+   elif echo "$node_buildno" | grep -qE "^386[.]"
+   then changelogURL="$CL_URL_386"
+   else changelogURL="$CL_URL_NG"
    fi
+
+   # Return success only when this node has been added to this scan's email.
+   nodeLine="AiMesh Node <b>$nodeName</b> with MAC address <b>$node_label_mac</b>"
+   nodeLine="$nodeLine requires update from <b>$currentVersionStr</b>"
+   scheduleNote="Automated update will be scheduled <b>only if</b>"
+   printf '%s\n' "" "$nodeLine to <b>$releaseVersionStr</b> version." \
+       "(<b>$currentVersionStr</b> --> <b>$releaseVersionStr</b>)" \
+       "Please click here to review the latest changelog:" "$changelogURL" \
+       "$scheduleNote MerlinAU is installed on the node." >> "$tempNodeEMailList" ||
+       return 2
    return 0
 }
 
@@ -14336,7 +14348,11 @@ _ProcessMeshNodes_()
     fi
     # 'true' to include extra logic, 'false' to exclude #
     local includeExtraLogic="$1"
-    local runID  credsENC
+    local runID  credsENC  queuedMACs=""  scanStatus=0
+
+    # Stage the matching settings as quoted argument groups until delivery.
+    set --
+    rm -f "$tempNodeEMailList" || return 1
 
     if "$aiMeshNodes_OK"
     then
@@ -14440,7 +14456,23 @@ _ProcessMeshNodes_()
                 then
                     Node_FW_NewUpdateVersion="NONE FOUND"
                 else
-                    _CheckNodeFWUpdateNotification_ "$Node_combinedVer" "$Node_FW_NewUpdateVersion"
+                    case " $queuedMACs " in
+                        *" $node_label_mac "*) ;;  # Already in this scan.
+                        *)
+                            if _CheckNodeFWUpdateNotification_ "$Node_combinedVer" \
+                                "$Node_FW_NewUpdateVersion"
+                            then
+                                queuedMACs="$queuedMACs $node_label_mac"
+                                set -- "$@" "$node_label_mac" "$node_lan_hostname" \
+                                    "$(date +"$FW_UpdateNotificationDateFormat")" \
+                                    "$Node_FW_NewUpdateVersion"
+                            elif [ "$?" -gt 1 ]
+                            then
+                                scanStatus=1
+                                Say "Unable to prepare the AiMesh notification."
+                            fi
+                            ;;
+                    esac
                 fi
 
                 if "$includeExtraLogic"
@@ -14450,10 +14482,21 @@ _ProcessMeshNodes_()
                 fi
             done
 
-            if [ -s "$tempNodeEMailList" ]
+            if [ "$scanStatus" -eq 0 ] && [ "$#" -gt 0 ]
             then
-                _SendEMailNotification_ AGGREGATED_UPDATE_NOTIFICATION
+                if _SendEMailNotification_ AGGREGATED_UPDATE_NOTIFICATION
+                then
+                    if ! _Populate_Node_Settings_ "$@"
+                    then
+                        Say "AiMesh email sent. Settings save failed. Alert may repeat."
+                        scanStatus=1
+                    fi
+                else
+                    # Leave previous notification records intact for the next scan.
+                    scanStatus=1
+                fi
             fi
+            rm -f "$tempNodeEMailList"
 
             rm -f "/tmp/${runID}."*.vars "/tmp/${runID}."*.busy "/tmp/${runID}."*.cookie
         else
@@ -14463,6 +14506,7 @@ _ProcessMeshNodes_()
             fi
         fi
     fi
+    return "$scanStatus"
 }
 
 keepZIPfile=0
@@ -14478,8 +14522,9 @@ trap '_HandleTerminationSignal_ TERM' TERM
 ##----------------------------------------##
 if [ $# -eq 1 ] && [ "$1" = "resetLockFile" ]
 then
-    ! _AcquireLock_ && printf "\nReset Lock and Exit...\n"
-    _ReleaseLock_ ; exit 0
+    _AcquireLock_ || exit 1
+    _ReleaseLock_
+    exit "$?"
 fi
 
 ##---------------------------------------##
@@ -15993,109 +16038,3 @@ then
 fi
 
 #EOF#
-#Signature: sigmon/1 project=MerlinAU file=MerlinAU.sh version=1.7.7 sig=ecdsa-p521-sha512 key=sha256:e267fdc7d8fc39c65075d81bc2fcf81acc6ce003f41048ca9dc690ddd1f8ab93 pq=ML-DSA-87 pqkey=sha256:f941a24e3d3d09c5e60fd4a0c62e3a26a04baa9c68c5590bbf928545ac1c9fb8
-#Signed: 2026-12-27 20:06:37 UTC (v1.7.7)
-#-----BEGIN ML-DSA-87 SIGNATURE-----
-#IGNQPcm+pkDrynNEB7BTYm9ZDhzqEO1t0Vp7hIJHad2W9LnPvd4Pzt0wK5KNqXGP
-#+W+2o1+n6Fc8HgFSvnlQbYXWhHh25Q63MAp1dMFLr1+ENYjliBDTR0ib5lIVrF9c
-#dn5gD8IzuRO01v6gKiu6y0NXgo/gugU2iFw7OQjlYTVJe256ppcd4+qjuDemYKA7
-#IO8jrt7Ezgozhh6IG1IFqv6CAmCwYfPTZ8OVgS1mqdP29HhUCbXN9zWzxTaTGxH0
-#Yr6jTbx+nyA5vQ0r1lCUAK75QqjYKT3T9wNYAwZd0WpIt/Vb3+xP0pAomyNGE/YG
-#0JYCftrAwXy8HI6yti3CdVNv5jfPZi/zVnpb/zJ+dudWNRiGs8mi89MjuS/UdF2u
-#SnelApf6iZxunKHzS7O/TeCTEtwjkHLKrENs1+R0L1IfoNOEhYUtkFqV/C3StWSn
-#ialu/Jvj0nYpPaPucA16s0UzikOoa3Na0QcGOD6bCI4b+MoJbz5AHW+Temr6wFf6
-#V5eerAzbD/xCMJfxl6rtpCXh52X1P9j6I71bIDhBS5oB+ukX+myurdhAMYrnXvqU
-#kvdPBeuLBzXAt/e720YtT4qMkBDgDrPM8ssfeKdbQhHT8BMA/BIQH1pE12yi2oEu
-#feYJFoLEwG3GseDjR9oTeMzelzFVlAeQlDF+1WFMSO09cD16jTuR/M5MceHpqqQ+
-#84iQcW8K9XT/v+6cTymUAMYwaCkdd7zP8v+iTkGW7jREPJIvNsy4YzpcLvYxOU6g
-#jWo3KrQWUA83g4Ug4g+fZYzf43c+4KgQqlGnVJBIF8xS9BqqX5a1Oar4ghfZtFDl
-#jMokGIkllfUvQVtikvLJE6BXKEFwXw2hcfEidW8oM51jAjOzmF+cBJwvulbMQ9MA
-#Xs+KmDLhWM2rDNMFSNqhFhqRccSvCh43Ofr7BR6PqEqYp87dyszcMEMeU8fNcLLe
-#zfumhFv+Limq5ey3y6cOYiEr7Tra3w/3EJW5fIBFQKCSVSh5yOAGT4e1ShCMcyCC
-#nV+ejmXcXVVccBsknw3ysTfZjgnoJZDPzyvJyEHd/BF8R78ecLHlVl1FxsYooSw9
-#HG+tI/8EoFHTHalraxc1QNqS4ggIFLkXmsBoChXCQhmDXJXh2p2xW04zpylYgLfu
-#mz7UkojYmE6o85J/25jFDTcSX5iKklEJzwOvqxo8n3fVlK/t4FK4MaOGv+J8hppN
-#YKWjQO2llV8vceOBiy5sWZwNC8rK4sIzoZvjxkx9PX/UMXU1zHxgMiWh6BzP78kt
-#FLQdXujwTjh9WbMRZxYbPnkaJfLQP/M5MSxfsvUcTjIilV8rp+S7vmgyO6xomxbo
-#PeYLAdfDerclz8JzTEGAL+Buq2hNcaqfIqeOjTPIPY3yjIdPWyixefdN6zcIs73r
-#pGzusf1Bgh0KD8xwpXniu7gEHHZLCkDtMMjha/B77n4iH/EC/eK53cdU/s40wWb9
-#XZP4vwZlL74njhG4tdVqGvhNi5Ji48B7X5kE6vl3CNZq3ubds7XdqzSywIPCHVno
-#hv+a0kZc3jidhMo8mBNQd2foq020yPxR6f6q1uWG1qgrLZvraMEPWjKo01WoS4WC
-#9yI0RI3KudEL5qApVaaD3Gp1koK2cW8ydlkaT0Lc1b1Ow+8tuL+vQIWfNcDaFa9l
-#i/wSRow1b8NEagNCZ6Lnuhi727wj7Gq2E2UBT97/4ezxAKT+iIaiB/rJc10qsot9
-#IkMXdrSNk2zHTLcVyIfXQAUE3MqZvhDauce9bsPjNITQRpGfxOptSNHfRJ38ALvP
-#c1pVCtv/cPXO8zEGYMPYICn3wMYKK8uLc5+flTfDZO6FOKK3AA049cCkVpLB9+wh
-#4czkVysmXblwMFMqQ8p1Z4VK8kbZXBV6eLDGuGbGKE06JWmD+XVFAyIQCuPfYV14
-#3+sWsb8yJ+kDjSBGadDeI9fdUqLE8Cy6PNmTeDc9INaT0KpFJj1WFYlW8fQnnhbL
-#6E0d+XgxXdI2hsj+CDia5Vyfb7xD0/MbcteZl3gEiTgUJ7c8SyiWp3FJV3P0rS4w
-#B1FKVyl+FhSdM9U3MDohtYP+kH1ILfB2qYDITQzIxqfdEfnBSdv6PpASEyo9cR1a
-#Xt9nkb8NEoyxFGLziIvWspvcnm4lmKxouUjxZC/9TT417MzPQewXNLkL/cEA1nw4
-#zdYoGiAOmsKFZyZfj1Ta5wW2OgLQqXtHieZbYa49F2IWEISkY/Q8tsY3/S7c8xeg
-#0v/ZSbbibXNseSqaJ/ChObDXUyh+PeBDvKcUXj9MmR9FFDuLoYcYRkuN17XrgCia
-#H9IvLoow9vMNRKNJUPXHBWBDoaHMYa9KWVyKFj3yr87B8PQxkvE7gB7p2T4YpPmo
-#TQv7pkQgC668eb0vZSN+1KaQq0h2Q8ONrO5JVwo+6J1jU4239YSzsoth1TTz1dyO
-#/yhYTd72v0oOC75vmWUyBXWyy23kwPNn5RKj34zncXliIi4nuWZFslYQk7jX/R89
-#pKu4gAShhtsgv0QHp7UUaYHfpR7+/m/zSafOZg6lLbRmlZkr0S1FRKnP4AM3yOA/
-#hBgSHq5XSZwJi2PpqsaS1jn939Pajjr6Tj+2wblQ7iAI+cXIqCzyXohY83qwbizB
-#D1x6MWvD3nVa3RbjiRLM552Zov9MgsSuz9HjvqfKIe52ORoe4dNNBRjxrc8IJDGq
-#hR3yf1opbz/RRoo5Hwj79Yf8RH05GHlPFhWPsh8FMIHUnhFEUdp4CQEWn+9p1WS6
-#9ssOU1Qnsc6j4ENPK+hyswNes44h4dmx6oNVLlkac8FUlMoc3rW7C6/URIaAB9Tv
-#IESEkBpxnx2UXUhpGIr1oOQeDXwqIfT2Y2JdM14SxASLLqdkbBXQu42vOWSYvSTD
-#aycNG9k2Od2/kqWI05wDBQVtCoEFimRVKVurGSRN3RIMIGfXDorupXnfBqwfeC1F
-#7W5J/dHPboQz/1PdxC8IBAMXcCJ+6/av25TBSeMlcRL7NZEJMxcCaghohhg4DmGm
-#Jpp61z1hLBFMVBmKA7IKdtGfozHuQtfqn2hknVq4RUKtA0fsmbhiMlz+mxWENlAT
-#dUSvYZzVBf8HHwV+zvuO/dBc7x/wd/macbEteF2ueiin0LDFT6JZU3+2vxYQkhM2
-#tbgHq3vU8CVV2CMKCOFnfz/ZYNbGAQ1IhlunAujKxEY0ugR0yl5IyRmdTnFCMWsi
-#fQHOEYRhkWZWvE3tqhfAbHzAyErVksKiR3d3DnSrChzzDQDMtgbvcyVNmUUCq++B
-#1RbJj86aD3iMYFtS3sZly1HkaZeM4ZJsUuQ6P5RAb3SX2I8O6oJyOrbWB6ejqHTL
-#BEQ3MYtc7RIkXIYz0rkkumNVDCUOXefFI4UAmOXfOgUcVscXvSdc8R5I0CgNdsso
-#4zqxj98ia0afjUUCwTT06mZdqXlUHCnp5/MTQpYGYlYWhC+eiOCBkoRC8OXYhcUx
-#z82hguDlrFuZdmjfeN97tvEHnYbwGv8Pi9hSOz1lpb919MDwuFqAOJ3X3shU8ylM
-#IFjOj2h/5BG74dYx0T5+ZFobj/AsnZ7EFq8uW7pDICpvaLLmevbtIughnvmlXIPi
-#6sms5xUN0VNV4u4r8NlGRJz8xmqY6HV/NOHQ3b53cVHm0BfvZe+cZ1rz5XmWgL20
-#zY1TI+AsA2SjJFYd9mx9+GvsGNGTVPpDL3wPD96RiQH6ufwLxbwNXafUznbsrWLi
-#F+ZEiPQO1v7PQrmN/JwhENdjRMCfp0ULst1xi5IZsRjmlssaAgJApe5ftSeXFkTs
-#1OZso5hvqLwn1w/O6lvvzYq7eGmAzMEnrfeXru0RiVDTz/eXZaHjifmPQewlmSld
-#UcjdF/faCo4VKAr6MtGHOfuF+f7GL9HRrIV4PPruLgYr6DWrAAb5XGsQCHu98eEg
-#h+DhtmngnWbQyP07X6XQRVkQDRH4m46I/BtYAo+Y1xPhFWxYg/nF+43IKFmDsR0J
-#xtJhPmkSObFeHGkhrL4/hl5oWsCzuzZtAVBuCDiQ84uvokuQTP/ojObXmBJSsHAw
-#DVpMaGmEufc10Ue2oivPY0kLZmxsT8S0ahNOk7tgpBrlfUiBmTxvGB0DzlZs57jq
-#nsk9SBYvByFXyTLelgsxgTtTjdNokNhRmMxewXhK3DdLYFtJ2YDApyJm4Na0lRW+
-#3ZkwaUkucXtb5pL+Ogi1Lqie97bd0yE4SJh/bMbGD+W2mBbaKJvyuHzKnzO0Vn4A
-#DJ3kLeaidei5pWYaTW2qwbcFMKuYpD7rx7rroSEsujyLJ94cPDdklES2SIATEiY5
-#yKO+YgMs0VybtwTARf805HglXBGBPLt1GvRJAuOlYMY0CbEOu8cfw3efhFY4xNee
-#9V5OUMV6VnEHXAD/o9CO80AgXu2O2lawmKr6dDKulRHcNJs6kxwZF859Mt3DvnB7
-#fg8S8gCrF38QfGvvNGFByFW/SvQ7zb5w1OginqhNtplsvpYp0rA+T7wG/KCbHzmJ
-#M9VVaxTMV2V9RP+AMOGvJHn4wCzOlPRroqL0fPeeWG2I79x4UloNI4+I9iqh9czH
-#Zj7iMF8Ira+B52IkZrswl5efrppTVbKRysSfI+qGymAYY1SJ0Mehd8Oci0M9wp0s
-#45Hjf9yOmXuFpMoWpanZbA6Eh4rjE3i9GYyl9EibQRDC2N7OhkcQZSle/V/4KTNw
-#CI/WPWyZbdLQ6eyP7OVIzdYpSa/A+GIAlo6R3eAPMRSMEw1Js1S5VACIK/mjYRVP
-#OhnEhN4bYndRJjPgd7Jj3L1Fy9SYi3ZtHKmWdXQpWXJs/ueoYQ+GkomH2uBCveyf
-#loZtm1DZ8vgJM0Gr98wePvE7BCVt4r4HEAA+BbsuBi09ztc4574k8ZtYgoHhnJKL
-#ymGuKkD40Mqpg2u1ndx/Udd1eukg1yPua9YrLMUZvDkfJgXB+AcP3vxn2aiimBLi
-#0L+rdfiwjAheM/GvJsHknVQCHGYu40IXybKOVq+C7rObnaMST2RoLooNj0foT36s
-#dBThw0ker7WcQ8PcE8ivbnSN00p4OfWJ0vDbIGGLVL611TxkY4hd39AVcNoyKxz9
-#v8YcENH1ytJ+L2rs4sNoIZL4bFguO6gOXlQnrIvOge2p1JMYH9BWInQM00sgOE5A
-#OsT3ejXBSufGvaySjtyOTMhh7X9pFln3O+K3VSvLP+jAQ7jPbhPBQqORe3b3D/og
-#PQoWOJiUoO4/rSSPBSmawW1imG4Vi0a6ZgB/Dc1azy/M7uwKVhYoJ+RO7AVghjZd
-#Z0agMa8v1o+PKALuWEJsAaciXlJO0nmrKNK2NF4SnLbtRCdqYL6NWp8rNWrnucvq
-#0yS+YWkGjKvl+lh54rgtSasSZROv1ZiQOTYqQcBSUntgUzd7YGnIuUE75YbNohIW
-#eSPVPmu9ZKNpH724wjX01xw/Lgk5k6doXlxPDKPUeUYg89MM91TAU0LV54ffg/2p
-#nEDMhjWtVt7HYgVYnOZ6mYKm0DWHBas1spIYRdH4ptURTCyhAHdish3X/sUKpiOR
-#CeSvTzAc3r0dz7nbJgTdkDGOkDiGxjWwKLZXOiSc0gousCkWeiYlxNjjyMCxbSOV
-#OwScNUEcPDX7d9aGbpob8hTTfa+awIyD9PWWU2uUbo7Cb53mwabszGuk7Ov/05vi
-#4oWkM0jxgGlehunZWP/Ax855xfRz4kNbgrJwt61tQeEf+nBBNoSxMEbI8xmmUdi+
-#SLLPAuOLUYZevMeep17SmytiNIlASZxtNaWYWQlR/+1wJUW76YxXwWj49qyJl4UD
-#VhP9S0l5Lsv1bXKx/jKb7FcOOZ3krbQInlXgML9R/afrRNyKtT+woCqHShofsKle
-#OU8V9sON3XSfI20shRhd/zn9rtqh6iXZP5yWfHnbhLIQ5a4RiQsOrtpZdt35Dtyw
-#7xOj4vbCF7wvNDM4Zn8Wmk9eP/moQmKl+uRqXUOVO1OZ2QcJkgM0VG/1pz+ZVUip
-#tqtwLauELgg0jpgsMBYN0TeZHU67an2CwmL8sus6qZEzx3amTRYcXLuzHnpk3IBW
-#lBcP95YVn7IaJpYg/u/CbXCuOyQSoD93ZYxlm7n4tDYRGC1CbnaLn6bW9/kTc5Hh
-#9BQiMFlacHmCiMcsOUNjg4eeu+rw9vkLLTtMrhY4XmBo0f0OOF+IusLY60BRho2S
-#4wAAAAAAAAAAAAAMERsnLDM7QQ==
-#-----END ML-DSA-87 SIGNATURE-----
-#-----BEGIN SIGNATURE-----
-#MIGHAkIBJN+u/iaTaQAXg3fkkKvrRKDbS8UJ8xSyzXfLVGUuxuo2XUmbisvbErMD
-#kOwZRB7hVyWvR/5PUs5h9rayAtoz6KECQVFcCtazhtdinRepzvOC0rWsFiBjMKYl
-#uAOTxun0kveCnp2f35RK46MCWSLNhnrBunA26I3eZ74q43YsmdyCNg1g
-#-----END SIGNATURE-----
